@@ -14,7 +14,10 @@
 
 // Waveshare ESP32-P4-WIFI6-Touch-LCD boards (Waveshare BSPs): ES8311 codec,
 // NS4150B amplifier on GPIO53, ES7210 microphone ADC, the same pins on all.
-#if defined(DEVICE_WAVESHARE_TOUCH_LCD_7B)
+// Elecrow CrowPanel P4 (7B driver): its ES8311/amplifier wiring (I2S 21/22/23,
+// amplifier GPIO30 active low) is not ported yet, so no speaker board.
+#if defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
+#elif defined(DEVICE_WAVESHARE_TOUCH_LCD_7B)
 #define HOMETILES_SPEAKER_BOARD "src/devices/waveshare_touch_lcd_7b/speaker_board.h"
 #elif defined(DEVICE_WAVESHARE_TOUCH_LCD_8)
 #define HOMETILES_SPEAKER_BOARD "src/devices/waveshare_touch_lcd_8/speaker_board.h"

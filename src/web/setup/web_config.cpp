@@ -45,6 +45,8 @@ const char* apSsidForDevice() {
   return "Waveshare_LCD5_Config";
 #elif defined(DEVICE_WAVESHARE_TOUCH_LCD_7)
   return "Waveshare_LCD7_Config";
+#elif defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
+  return "CrowPanel_P4_10_Config";
 #elif defined(DEVICE_WAVESHARE_TOUCH_LCD_7B)
   return "Waveshare_LCD7B_Config";
 #elif defined(DEVICE_WAVESHARE_TOUCH_LCD_8)

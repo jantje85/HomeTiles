@@ -50,7 +50,30 @@ static constexpr DisplayConfig SCREEN_DEFAULT = {
     33,
 };
 
+// Elecrow CrowPanel P4 10.1" V1.2: same EK79007 timing (Elecrow's
+// ESP_Panel board config), touch I2C on GPIO45/46, no LCD reset GPIO.
+static constexpr DisplayConfig SCREEN_CROWPANEL_P4_10_1 = {
+    "CROWPANEL-P4-10_1-EK79007",
+    10,
+    160,
+    160,
+    1,
+    23,
+    12,
+    52000000,
+    1000,
+    1024,
+    600,
+    45,
+    46,
+    400000,
+    -1,
+};
+#if defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
+inline constexpr const DisplayConfig& display_cfg = SCREEN_CROWPANEL_P4_10_1;
+#else
 inline constexpr const DisplayConfig& display_cfg = SCREEN_DEFAULT;
+#endif
 
 #endif  // defined(DEVICE_WAVESHARE_TOUCH_LCD_7B)
 #endif  // WAVESHARE_TOUCH_LCD_7B_DISPLAYS_CONFIG_H

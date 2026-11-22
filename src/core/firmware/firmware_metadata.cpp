@@ -48,6 +48,9 @@
 #elif defined(DEVICE_WAVESHARE_TOUCH_LCD_7)
 #define FW_META_TARGET_DEVICE_KEY "waveshare_touch_lcd_7"
 #define FW_META_TARGET_DISPLAY_NAME "Waveshare Touch LCD 7"
+#elif defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
+#define FW_META_TARGET_DEVICE_KEY "elecrow_crowpanel_p4_10_1"
+#define FW_META_TARGET_DISPLAY_NAME "Elecrow CrowPanel P4 10.1"
 #elif defined(DEVICE_WAVESHARE_TOUCH_LCD_7B)
 #define FW_META_TARGET_DEVICE_KEY "waveshare_touch_lcd_7b"
 #define FW_META_TARGET_DISPLAY_NAME "Waveshare Touch LCD 7B"

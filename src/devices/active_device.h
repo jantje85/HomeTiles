@@ -41,6 +41,11 @@ namespace DeviceImpl = DeviceWaveshareTouchLCD5;
 #elif defined(DEVICE_WAVESHARE_TOUCH_LCD_7)
 #include "src/devices/waveshare_touch_lcd_7/device_waveshare_touch_lcd_7.h"
 namespace DeviceImpl = DeviceWaveshareTouchLCD7;
+// Elecrow CrowPanel P4 10.1": same EK79007 panel, so the 7B driver with the
+// CrowPanel pins (device_select.h).
+#elif defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
+#include "src/devices/waveshare_touch_lcd_7b/device_waveshare_touch_lcd_7b.h"
+namespace DeviceImpl = DeviceWaveshareTouchLCD7B;
 #elif defined(DEVICE_WAVESHARE_TOUCH_LCD_7B)
 #include "src/devices/waveshare_touch_lcd_7b/device_waveshare_touch_lcd_7b.h"
 namespace DeviceImpl = DeviceWaveshareTouchLCD7B;

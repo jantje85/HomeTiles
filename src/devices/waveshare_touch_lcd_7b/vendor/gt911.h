@@ -26,6 +26,13 @@
 #define ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS          (0x5D)   // Default I2C address
 #define ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS_BACKUP   (0x14)   // Backup I2C address when interrupt GPIO is high
 
+#if defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
+// CrowPanel P4: GT911 RST on GPIO40, INT on GPIO42. touch_gt911_init() runs
+// the reset with INT held low (address 0x5D) itself; the driver gets neither
+// pin, so it never resets again with INT floating, and touch stays polled.
+#define CROWPANEL_PIN_TOUCH_RST         (GPIO_NUM_40)
+#define CROWPANEL_PIN_TOUCH_INT         (GPIO_NUM_42)
+#endif
 #define EXAMPLE_PIN_NUM_TOUCH_RST       (GPIO_NUM_NC)
 #define EXAMPLE_PIN_NUM_TOUCH_INT       (GPIO_NUM_NC)
 

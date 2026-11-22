@@ -28,6 +28,15 @@
 //
 // If nothing is selected, the project defaults to Waveshare 4B.
 
+// Elecrow CrowPanel Advanced 10.1" ESP32-P4 (DHE04310D, hardware V1.2):
+// the same EK79007 1024x600 panel and DSI timing as the Waveshare 7B, so it
+// builds the 7B driver. Its own touch, backlight, SD, ESP-Hosted pins and
+// firmware identity are selected inside that driver by this define
+// (src/devices/waveshare_touch_lcd_7b/crowpanel_p4_10_1.h).
+#if defined(DEVICE_ELECROW_CROWPANEL_P4_10_1) && !defined(DEVICE_WAVESHARE_TOUCH_LCD_7B)
+#define DEVICE_WAVESHARE_TOUCH_LCD_7B
+#endif
+
 #if defined(DEVICE_TAB5) && !defined(DEVICE_M5STACKS_TAB5)
 #define DEVICE_M5STACKS_TAB5
 #endif
@@ -161,6 +170,12 @@
     defined(DEVICE_GUITION_JC4880P443_PORTRAIT) || \
     defined(DEVICE_M5STACKS_TAB5)
 #define HOMETILES_LOCAL_CAMERA 1
+#endif
+
+// The CrowPanel P4 has an SC2336 sensor on its own SCCB bus (GPIO12/13), not
+// the 7B's OV5647: no camera until that sensor is ported.
+#if defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
+#undef HOMETILES_LOCAL_CAMERA
 #endif
 
 // Native ESP-IDF MIPI-DSI profiles share the same two-framebuffer camera

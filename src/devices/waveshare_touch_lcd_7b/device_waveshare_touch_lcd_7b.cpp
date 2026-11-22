@@ -32,15 +32,26 @@
 #include "src/devices/waveshare_touch_lcd_7b/sdmmc.h"
 #include "src/devices/waveshare_touch_lcd_7b/waveshare_touch_lcd_7b_sdio.h"
 #include "src/devices/waveshare_touch_lcd_7b/vendor/i2c.h"
+#include "src/devices/waveshare_touch_lcd_7b/crowpanel_p4_10_1.h"
+#if defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
+#include <WiFi.h>
+#endif
 
 namespace {
 
+#if defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
+// MT9201 EN/PWM on GPIO31, active high; Elecrow's BSP runs it at 30 kHz.
+constexpr gpio_num_t kBacklightPin = GPIO_NUM_31;
+constexpr uint32_t kBacklightFreq = 30000;
+constexpr bool kBacklightActiveLow = false;
+#else
 constexpr gpio_num_t kBacklightPin = GPIO_NUM_32;
+constexpr uint32_t kBacklightFreq = 5000;
+constexpr bool kBacklightActiveLow = true;
+#endif
 constexpr ledc_channel_t kBacklightChannel = LEDC_CHANNEL_0;
 constexpr ledc_timer_t kBacklightTimer = LEDC_TIMER_1;
-constexpr uint32_t kBacklightFreq = 5000;
 constexpr ledc_timer_bit_t kBacklightBits = LEDC_TIMER_10_BIT;
-constexpr bool kBacklightActiveLow = true;
 constexpr uint8_t kBacklightInputMin = 1;
 constexpr uint8_t kBacklightInputMax = 255;
 constexpr uint32_t kBootBlackWarmupMs = 90;
@@ -88,6 +99,9 @@ esp_lcd_panel_io_handle_t g_panel_io = nullptr;
 esp_lcd_panel_handle_t g_panel = nullptr;
 esp_lcd_touch_handle_t g_touch = nullptr;
 esp_ldo_channel_handle_t g_mipi_phy_ldo = nullptr;
+#if defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
+esp_ldo_channel_handle_t g_io_bank5_ldo = nullptr;  // VO4 -> VDDPST_5
+#endif
 ppa_client_handle_t g_ppa_handle = nullptr;
 SemaphoreHandle_t g_transfer_done = nullptr;
 SemaphoreHandle_t g_refresh_done = nullptr;
@@ -778,6 +792,26 @@ bool init_mipi_phy_power() {
     return false;
   }
   log_step("MIPI PHY LDO init OK");
+#if defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
+  // CrowPanel P4: LDO VO4 feeds VDDPST_5 (GPIO39-48), and the panel's
+  // LCD_RESET line is pulled up (R69) to that rail. Below 3.3 V the EK79007
+  // stays in reset and ignores its init sequence (backlight on, no image),
+  // so VO4 must be at 3.3 V before the panel starts, as in Elecrow's BSP.
+  // The SD driver later shares this channel at the same voltage.
+  if (!g_io_bank5_ldo) {
+    esp_ldo_channel_config_t io_ldo_cfg = {};
+    io_ldo_cfg.chan_id = 4;
+    io_ldo_cfg.voltage_mv = 3300;
+    const esp_err_t io_err = esp_ldo_acquire_channel(&io_ldo_cfg, &g_io_bank5_ldo);
+    if (io_err != ESP_OK) {
+      Serial.printf("[Device/CrowPanel P4] LDO VO4 (VDDPST_5) init failed err=%d\n",
+                    static_cast<int>(io_err));
+      return false;
+    }
+    Serial.println("[Device/CrowPanel P4] LDO VO4 (VDDPST_5) set to 3300 mV");
+    delay(20);
+  }
+#endif
   return true;
 }
 
@@ -1014,6 +1048,18 @@ bool DeviceWaveshareTouchLCD7B::init() {
   waveshare_7b_reset_system_after_cpu_restart();
 #endif
   Serial.println("[Device/Waveshare Touch LCD 7B] Initialising board...");
+#if defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
+  // The core's ESP32-P4 defaults (D0-D3 = 14-17, reset 54) are the
+  // Waveshare/EV-board wiring; the CrowPanel routes D0-D3 the other way
+  // round and the C6 EN to GPIO32. Must run before the first WiFi call.
+  {
+    using namespace CrowPanelP4Pins;
+    const bool hosted_pins_ok = WiFi.setPins(kHostedClk, kHostedCmd, kHostedD0, kHostedD1,
+                                             kHostedD2, kHostedD3, kHostedReset);
+    Serial.printf("[Device/CrowPanel P4] ESP-Hosted SDIO pins %s\n",
+                  hosted_pins_ok ? "set" : "NOT set");
+  }
+#endif
 
   if (!init_backlight()) {
     return false;
@@ -1382,9 +1428,16 @@ bool DeviceWaveshareTouchLCD7B::initSDCard() {
 
   Waveshare7BSDMMC.end();
 
+#if defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
+  // 1-bit bus (sdmmc.cpp); Elecrow's BSP runs it at 10 MHz, 20 MHz here.
+  constexpr int kSdFreqKhz = SDMMC_FREQ_DEFAULT;
+  if (!Waveshare7BSDMMC.begin("/sdcard", false, SDMMC_FREQ_DEFAULT, 5)) {
+#else
+  constexpr int kSdFreqKhz = SDMMC_FREQ_HIGHSPEED;
   if (!Waveshare7BSDMMC.begin("/sdcard", false, SDMMC_FREQ_HIGHSPEED, 5)) {
+#endif
     g_sd_available = false;
-    Serial.println("[Device/Waveshare Touch LCD 7B] SD card mount failed at 40 MHz");
+    Serial.printf("[Device/Waveshare Touch LCD 7B] SD card mount failed at %d kHz\n", kSdFreqKhz);
     return false;
   }
 
@@ -1397,10 +1450,11 @@ bool DeviceWaveshareTouchLCD7B::initSDCard() {
   }
 
   g_sd_available = true;
-  Serial.printf("[Device/Waveshare Touch LCD 7B] SD card OK, type=%u, size=%llu MB, freq=40000 kHz\n",
+  Serial.printf("[Device/Waveshare Touch LCD 7B] SD card OK, type=%u, size=%llu MB, freq=%d kHz\n",
                 static_cast<unsigned>(card_type),
                 static_cast<unsigned long long>(Waveshare7BSDMMC.cardSize() /
-                                                (1024ULL * 1024ULL)));
+                                                (1024ULL * 1024ULL)),
+                kSdFreqKhz);
   return true;
 }
 
