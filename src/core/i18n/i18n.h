@@ -911,6 +911,16 @@ struct Strings {
   // Settings: the System category's name (Russian brought it into the
   // tables, 2026-10-29).
   const char* settings_system;
+  // Power flow tile: the Rules color the battery by its charge (Web Admin
+  // hint, icon-colors.js iconColorBatteryRules).
+  const char* tile_rules_power_flow_hint;
+  // Sensor tile: what its popup gesture opens, its own popup or another
+  // tile's popup or full screen (Tile::key_macro, tile_tap_target.h).
+  const char* sensor_tap_opens;
+  const char* sensor_tap_own_popup;
+  const char* sensor_tap_opens_hint;
+  // A Weather tile's popup opened on today's hours ("hours:<id>").
+  const char* weather_view_by_hour;
 };
 
 // Locale-specific display rules and short runtime strings shared by

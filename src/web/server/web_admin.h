@@ -74,6 +74,7 @@ public:
   void handleStartEntitySearch();
   void handleGetEntitySearch();
   void handleGetCameraSources();
+  void handleGetViewTargets();
   void handleSaveRadarSource();
   void handleGetScreensaver();
   void handleSaveScreensaver();

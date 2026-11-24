@@ -22,11 +22,14 @@ const fn = (source, name) => {
 
 // ---- Every tile type --------------------------------------------------------
 // Kept on purpose: the Camera popup switches the display's double buffer the
-// screensaver's slides use, the camera picture stays off the screensaver, and
-// the Power flow draws no frame lines over a picture.
+// screensaver's slides use, the camera picture stays off the screensaver, the
+// Power flow draws no frame lines over a picture, and a Sensor's "Tap opens"
+// target (another folder's popup, test-sensor-tap-target.mjs) is the pages'
+// own: on the screensaver the Sensor opens its own popup.
 const allowed = {
   'src/types/camera/renderer.cpp': 2,
   'src/types/power_flow/renderer.cpp': 1,
+  'src/types/sensor/renderer.cpp': 1,
 };
 const typeFiles = [];
 for (const dir of fs.readdirSync(path.join(root, 'src/types'))) {

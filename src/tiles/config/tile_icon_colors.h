@@ -943,6 +943,22 @@ inline bool has_rule_lines(const char* record) {
   return false;
 }
 
+// Writes "\nbar <mode> <min> <max> P:RRGGBB[,<icon>] ..." (the stops' icons
+// only with `icons`).
+inline void append_bar(char* out, size_t& n, size_t out_size, const Bar& bar, bool icons) {
+  append_text(out, n, "\nbar ");
+  append_text(out, n, bar.mode == BarMode::Steps ? "steps" : "smooth");
+  out[n++] = ' ';
+  append_text(out, n, bar.min_text);
+  out[n++] = ' ';
+  append_text(out, n, bar.max_text);
+  for (size_t i = 0; i < bar.count; ++i) {
+    n += static_cast<size_t>(snprintf(out + n, out_size - n, " %u:", static_cast<unsigned>(bar.stops[i].position)));
+    append_hex(out, n, bar.stops[i].color);
+    if (icons) append_icon(out, n, bar.stops[i].icon);
+  }
+}
+
 // Normalizes any input record (Web Admin, import, sidecar, b39 format) into
 // the canonical v2 form: uppercase colors, one valid source entity when
 // `allow_source`, one valid bar with sorted stops when `allow_bar`, up to six
@@ -1035,19 +1051,7 @@ inline size_t normalize(const char* in, char* out, size_t out_size, bool allow_b
     if (!layer.icon) append_text(out, n, " noicon");
     if (!layer.enabled) append_text(out, n, " off");
   }
-  if (has_bar) {
-    append_text(out, n, "\nbar ");
-    append_text(out, n, bar.mode == BarMode::Steps ? "steps" : "smooth");
-    out[n++] = ' ';
-    append_text(out, n, bar.min_text);
-    out[n++] = ' ';
-    append_text(out, n, bar.max_text);
-    for (size_t i = 0; i < bar.count; ++i) {
-      n += static_cast<size_t>(snprintf(out + n, out_size - n, " %u:", static_cast<unsigned>(bar.stops[i].position)));
-      append_hex(out, n, bar.stops[i].color);
-      append_icon(out, n, bar.stops[i].icon);
-    }
-  }
+  if (has_bar) append_bar(out, n, out_size, bar, true);
   size_t rows = 0;
   if (allow_rows) {
     // b39 records count their first three valid rules, numeric or text.
@@ -1076,6 +1080,38 @@ inline size_t normalize(const char* in, char* out, size_t out_size, bool allow_b
     }
   }
   if (!has_fixed && !fill && !has_cover && !emit_layer && !has_bar && rows == 0) n = 0;
+  out[n] = '\0';
+  return n;
+}
+
+// The Power flow tile's record (tile_type_policy.h tileTypeHasBatteryRules):
+// "v2", an empty fixed color, "src rules self off" while its Rules are
+// switched off, and one color bar without stop icons. On this tile the rules'
+// own value is the battery charge in percent; the bar colors the battery node
+// while it does not charge (own_bar() reads it). Everything else (fixed
+// color, fill, another entity, "auto", state lines, a stop's icon) has no
+// effect there and is dropped. Without a valid bar the record is empty.
+inline size_t normalize_own_bar(const char* in, char* out, size_t out_size) {
+  if (!out || out_size == 0) return 0;
+  out[0] = '\0';
+  if (!in || out_size < kMaxRecordBytes + 1 || !is_v2(in)) return 0;
+  Bar bar;
+  bool has_bar = false;
+  for (const char* p = line_end(second_line(in)); *p == '\n';) {
+    const char* begin = p + 1;
+    const char* end = line_end(begin);
+    p = end;
+    if (starts_with(begin, end, "bar ")) {
+      has_bar = parse_bar(begin, end, bar);
+      break;
+    }
+  }
+  if (!has_bar) return 0;
+  const Source layer = source_of(in);
+  size_t n = 0;
+  append_text(out, n, "v2\n");
+  if (layer.mode == SourceMode::Rules && layer.self && !layer.enabled) append_text(out, n, "\nsrc rules self off");
+  append_bar(out, n, out_size, bar, false);
   out[n] = '\0';
   return n;
 }

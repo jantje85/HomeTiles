@@ -14,6 +14,7 @@
 #include "src/core/i18n/i18n.h"
 #include "src/core/power/power_manager.h"
 #include "src/network/bridge/ha_bridge_config.h"
+#include "src/tiles/config/tile_icon_colors.h"
 #include "src/tiles/icons/mdi_icons.h"
 #include "src/tiles/runtime/tile_icon_disc.h"
 #include "src/tiles/runtime/tile_icon_source.h"
@@ -93,6 +94,10 @@ struct FlowTileState {
   String entities[kRoleCount];
   bool grid_invert = false;
   bool battery_invert = false;
+  // The tile's Rules (Tile::icon_colors): one color bar whose value is the
+  // battery charge in percent (battery_node_color).
+  tile_icon_colors::Bar battery_bar;
+  bool battery_rules = false;
   uint32_t card_color = 0;
   uint32_t idle_color = 0;
   int line_width = 4;
@@ -176,6 +181,18 @@ uint32_t node_color(uint8_t node, const Inputs& in) {
     case kNodeBattery: return in.has_battery && -in.battery >= kIdleWatts ? kBatteryColor : kBatteryOutColor;
     default: return in.has_grid && -in.grid >= kIdleWatts ? kGridReturnColor : kGridColor;
   }
+}
+
+// The battery node itself (user 2026-11-24): pink while it charges, always
+// (the charging indicator keeps priority); else, when the tile's Rules hold a
+// color bar and the charge is known, the bar's color at the charge: on the
+// Power flow tile the rules' own value is the battery charge in percent
+// (tile_type_policy.h tileTypeHasBatteryRules). Without them teal as before.
+// Only the node: its lines and the home take node_color() as before.
+uint32_t battery_node_color(const FlowTileState& st, const Inputs& in, bool has_charge, float charge) {
+  if (in.has_battery && -in.battery >= kIdleWatts) return kBatteryColor;
+  if (st.battery_rules && has_charge) return tile_icon_colors::bar_color(st.battery_bar, charge);
+  return kBatteryOutColor;
 }
 
 // A sensor's number from the entity cache (the Bridge's first snapshot
@@ -1109,7 +1126,7 @@ void refresh(FlowTileState& st) {
   // Grid and battery by their direction, home in the color of the source
   // that delivers most.
   color_node(st, st.node[kNodeGrid], node_color(kNodeGrid, in));
-  color_node(st, st.node[kNodeBattery], node_color(kNodeBattery, in));
+  color_node(st, st.node[kNodeBattery], battery_node_color(st, in, has_charge, charge));
   color_node(st, st.node[kNodeHome],
              node_color(flows.home_source == kNodeCount ? kNodeGrid : flows.home_source, in));
 
@@ -1343,6 +1360,7 @@ lv_obj_t* render_power_flow_tile(lv_obj_t* parent, int col, int row, const Tile&
   for (uint8_t role = 0; role < kRoleCount; ++role) st->entities[role] = flowEntityAt(tile.flow_entities, role);
   st->grid_invert = powerFlowOption(tile, kFlowGridInvertBit);
   st->battery_invert = powerFlowOption(tile, kFlowBatteryInvertBit);
+  st->battery_rules = tile_icon_colors::own_bar(tile.icon_colors.c_str(), st->battery_bar);
   const bool on_card = !powerFlowOption(tile, kFlowNoCardBit);
   st->card_color = card_color;
   st->idle_color = !ui_theme::light() ? kIdleDark : on_card ? kIdleLightCard : kIdleLightScreen;

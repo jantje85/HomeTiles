@@ -56,8 +56,10 @@ const header = read('src/core/i18n/i18n.h');
 const structBody = header.slice(header.indexOf('struct Strings {'), header.indexOf('\n};', header.indexOf('struct Strings {')));
 const declared = [...structBody.matchAll(/const char\* (\w+);/g)].map(match => match[1]);
 // Only later texts follow them: the Localization week start label and the
-// Settings System name (both 2026-10-29).
-const after = ['week_start_label', 'settings_system'];
+// Settings System name (both 2026-10-29), the Power flow Rules hint, the
+// Sensor's "Tap opens" texts and the Weather hours target (2026-11-24).
+const after = ['week_start_label', 'settings_system', 'tile_rules_power_flow_hint', 'sensor_tap_opens',
+  'sensor_tap_own_popup', 'sensor_tap_opens_hint', 'weather_view_by_hour'];
 assert.deepEqual(declared.slice(-fields.length - after.length, -after.length), fields, 'the media texts end the Strings schema');
 assert.deepEqual(declared.slice(-after.length), after);
 const i18n = read('src/core/i18n/i18n.cpp');

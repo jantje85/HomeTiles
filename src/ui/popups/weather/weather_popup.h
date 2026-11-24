@@ -19,6 +19,10 @@ struct WeatherPopupInit {
 };
 
 void show_weather_popup(const WeatherPopupInit& init);
+// The next opening (a Sensor's "Tap opens" target "hours:<id>",
+// view_navigation.cpp) shows today's hours, like the popup's Today button,
+// once its forecast is ready; the opening after it the week again.
+void weather_popup_open_next_on_today(bool on);
 // True only when the hidden, prebuilt popup already represents the newest
 // cached payload for this entity in the currently selected language.
 bool weather_popup_has_current_cached_payload(const char* entity_id);

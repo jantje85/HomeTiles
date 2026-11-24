@@ -236,6 +236,8 @@ bool WebAdminServer::start() {
               guarded([this]() { this->handleGetEntitySearch(); }));
     server.on("/api/camera_sources", HTTP_GET,
               guarded([this]() { this->handleGetCameraSources(); }));
+    server.on("/api/view_targets", HTTP_GET,
+              guarded([this]() { this->handleGetViewTargets(); }));
     server.on("/api/radar_source", HTTP_POST,
               guarded(withStorageHold([this]() { this->handleSaveRadarSource(); })));
     server.on("/api/screensaver", HTTP_GET,

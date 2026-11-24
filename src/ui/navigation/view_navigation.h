@@ -16,3 +16,14 @@ void viewNavigationClosePopups();
 // afterwards, like a local tap; the popup then shows the tile's new colors.
 uint16_t viewNavigationVisiblePopupTile();
 void viewNavigationReopenPopup(uint16_t view_id);
+// A Sensor tile's "Tap opens" target (tiles/config/tile_tap_target.h) from a
+// tap on the tile `source_view_id`: opened like the View command (the
+// target's folder, then its popup, a Camera tile's full screen or a Weather
+// popup on today's hours), without a Bridge. Once that popup closes, the
+// folder of the tap comes back. False when the target does not exist (any
+// more); the caller then opens its own popup.
+bool viewNavigationOpenTapTarget(const char* target, uint16_t source_view_id);
+// The Web Admin's "Tap opens" choices as {"targets":[{"id":..,"label":..}]}:
+// the View catalog's tile and full-screen targets with its names, and each
+// Weather tile's "hours:<id>".
+void viewNavigationAppendTapTargets(String& json);

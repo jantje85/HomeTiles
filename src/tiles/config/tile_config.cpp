@@ -1184,7 +1184,7 @@ static void applyIconColorsFromSd(uint16_t folder_id, TileGridConfig& grid) {
   for (size_t index = 0; index < TILES_PER_GRID; ++index) {
     Tile& tile = grid.tiles[index];
     String record;
-    if (!tileTypeHasIconColors(tile.type) || !readIconColorsSd(folder_id, index, record)) continue;
+    if (!tileTypeStoresIconColors(tile.type) || !readIconColorsSd(folder_id, index, record)) continue;
     // Normalize again so a damaged or foreign file cannot reach the runtime.
     tile.icon_colors = normalizeTileIconColors(tile.type, record.c_str());
   }

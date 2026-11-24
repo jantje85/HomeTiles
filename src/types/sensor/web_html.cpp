@@ -141,6 +141,22 @@ void append_sensor_fields_html(String& html, const String& tab_id) {
 )html";
   const SwitchChoice presses[] = {{"0", tr.long_press}, {"1", tr.short_press}};
   append_switch_choice(html, tab_id, "sensor_popup_open_mode", tr.popup_open, presses, 2);
-  html += R"html(            </div>
+  // "Tap opens" (tile_tap_target.h): the tile's own popup, or another tile's
+  // popup or full screen with the View select's names (admin-editor.js
+  // fills them from /api/view_targets).
+  html += R"html(                <label for=")html";
+  html += tab_id;
+  html += R"html(_sensor_tap_target">)html";
+  appendHtmlEscaped(html, tr.sensor_tap_opens);
+  html += R"html(</label>
+                <select id=")html";
+  html += tab_id;
+  html += R"html(_sensor_tap_target"><option value="">)html";
+  appendHtmlEscaped(html, tr.sensor_tap_own_popup);
+  html += R"html(</option></select>
+                <p class="hint">)html";
+  appendHtmlEscaped(html, tr.sensor_tap_opens_hint);
+  html += R"html(</p>
+            </div>
 )html";
 }

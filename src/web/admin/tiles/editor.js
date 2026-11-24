@@ -372,6 +372,10 @@
     bindLive(decimalsInput, 'input', 'sensorDecimals', () => { updateSensorValuePreview(tab); updateDraft(tab); scheduleAutoSave(tab); });
     bindLive(valueFontSelect, 'change', 'sensorValueFont', () => { updateTilePreview(tab); updateDraft(tab); scheduleAutoSave(tab); });
     bindLive(sensorPopupModeSelect, 'change', 'sensorPopupMode', () => { updateDraft(tab); scheduleAutoSave(tab); });
+    // "Tap opens" (tile_tap_target.h): no preview change, a draft and a save.
+    bindLive(document.getElementById(prefix + '_sensor_tap_target'), 'change', 'sensorTapTarget', () => {
+      updateDraft(tab); scheduleAutoSave(tab);
+    });
     bindLive(displayModeSelect, 'change', 'sensorDisplayMode', () => { syncGaugeUi(tab); updateTilePreview(tab); updateDraft(tab); scheduleAutoSave(tab); });
     // The Sensor menu's choices set the display mode (admin-editor.js).
     for (const field of ['sensor_layout', 'sensor_form', 'sensor_orientation', 'sensor_ring', 'sensor_place']) {

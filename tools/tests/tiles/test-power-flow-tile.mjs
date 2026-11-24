@@ -281,8 +281,10 @@ assert.match(renderer, /String unit = init\.unit;\s*unit\.trim\(\);\s*unit\.toLo
 // The panel colors grid and battery by direction like the preview, the
 // mirrored feed-in picture included.
 assert.match(renderer, /case kNodeBattery: return in\.has_battery && -in\.battery >= kIdleWatts \? kBatteryColor : kBatteryOutColor;\s*default: return in\.has_grid && -in\.grid >= kIdleWatts \? kGridReturnColor : kGridColor;/);
+// The battery node itself takes its charge's Rules color while it does not
+// charge (test-power-flow-battery-rules.mjs); its lines keep node_color().
 assert.ok(renderer.includes('color_node(st, st.node[kNodeGrid], node_color(kNodeGrid, in));') &&
-  renderer.includes('color_node(st, st.node[kNodeBattery], node_color(kNodeBattery, in));'));
+  renderer.includes('color_node(st, st.node[kNodeBattery], battery_node_color(st, in, has_charge, charge));'));
 assert.ok(renderer.includes('lv_obj_set_style_image_recolor(st.grid_feed, lv_color_hex(tone_color::readable_icon(rgb)), 0);') &&
   renderer.includes('lv_obj_set_style_image_recolor_opa(st.grid_feed, LV_OPA_COVER, 0);'), 'the feed-in picture recolored');
 assert.match(renderer, /void make_value_tappable\(FlowTileState& st, lv_obj_t\* label, uint8_t role, uint8_t node\) \{\s*if \(!label \|\| !st\.entities\[role\]\.length\(\)\) return;\s*lv_obj_add_flag\(label, LV_OBJ_FLAG_CLICKABLE\);/,

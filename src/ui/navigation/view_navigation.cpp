@@ -15,6 +15,7 @@
 #include "src/ui/popups/vacuum/vacuum_popup.h"
 #include "src/ui/popups/calendar/calendar_popup.h"
 #include "src/ui/popups/pin/pin_popup.h"
+#include "src/tiles/config/tile_tap_target.h"
 #include "src/tiles/runtime/tile_icon_source.h"
 #include "src/ui/screensaver/image_screensaver.h"
 #include "src/core/power/power_manager.h"
@@ -32,7 +33,9 @@
 namespace {
 constexpr size_t kMaxFolders = 128;
 // camera: the tile also has a full-screen target ("full:<id>", #65).
-struct Target { uint16_t id; uint16_t folder; bool camera; };
+// weather: a Sensor's "Tap opens" can open its popup on today's hours
+// ("hours:<id>", tile_tap_target.h; not in the View select).
+struct Target { uint16_t id; uint16_t folder; bool camera; bool weather; };
 std::vector<Target, PsramAllocator<Target>> targets;
 std::vector<uint16_t> folder_ids;
 char session[33] = {};
@@ -65,9 +68,29 @@ struct Pending {
   bool pin = false;
   // The camera tile's popup opens straight in full screen.
   bool full = false;
+  // A Sensor's "Tap opens" (viewNavigationOpenTapTarget): no Bridge needed,
+  // the Weather popup on today's hours, and the folder of the tap.
+  bool local = false;
+  bool hours = false;
+  uint16_t origin = 0;
   size_t step = 0;
   std::vector<uint16_t> path;
 } pending;
+// After a tap opened a target in another folder: once its popup closed, the
+// folder of the tap comes back (user 2026-11-24: the panel stayed on the
+// target's folder). seen: the target's popup has shown.
+struct TapReturn {
+  bool armed = false;
+  bool seen = false;
+  uint16_t origin = 0;
+  uint16_t folder = 0;
+  uint32_t armed_ms = 0;
+} tap_return;
+// A popup that never shows (an entity gone meanwhile) still brings the
+// folder of the tap back after this long.
+constexpr uint32_t kTapReturnWaitMs = 5000;
+// A tap's target opens on the next loop pass, not 100 ms later.
+bool service_soon = false;
 
 String topic(const char* suffix) {
   return mqttTopics.deviceBase() + suffix;
@@ -91,6 +114,10 @@ bool popupSupported(const Tile& tile) {
 
 bool fullScreenSupported(const Tile& tile) {
   return tile.type == TILE_CAMERA && popupSupported(tile);
+}
+
+bool hoursSupported(const Tile& tile) {
+  return tile.type == TILE_WEATHER && popupSupported(tile);
 }
 
 String folderTarget(uint16_t folder) {
@@ -138,6 +165,30 @@ String folderLabel(uint16_t folder) {
   return String();
 }
 
+// A tile's name in the catalog: its title, else its entity's name, else the
+// entity id.
+String targetName(const Tile& tile) {
+  String name = tile.title;
+  if (!name.length()) name = haBridgeConfig.findSensorName(tile.sensor_entity);
+  if (!name.length()) name = tile.sensor_entity;
+  return boundedLabel(name, 80);
+}
+
+// Home first, then each folder down to `folder`; false for a broken tree.
+bool folderPath(uint16_t folder, std::vector<uint16_t>& path) {
+  path.clear();
+  uint16_t ancestor = folder;
+  for (size_t depth = 0; depth < kMaxFolders; ++depth) {
+    const FolderEntry* entry = tileConfig.getFolder(ancestor);
+    if (!entry) return false;
+    path.insert(path.begin(), ancestor);
+    if (ancestor == 0) return true;
+    if (entry->parent_id == ancestor || depth + 1 == kMaxFolders) return false;
+    ancestor = entry->parent_id;
+  }
+  return false;
+}
+
 void forgetPopup(lv_event_t* event) {
   if (lv_event_get_target(event) == popup_card) popup_card = nullptr;
 }
@@ -147,6 +198,8 @@ void cancelPending() {
   pending.active = false;
   pending.waiting = false;
   pending.full = false;
+  pending.local = false;
+  pending.hours = false;
   pending.path.clear();
 }
 
@@ -206,10 +259,7 @@ void serviceCatalog(uint32_t now) {
       i18n::strings(configManager.getConfig().language).camera_view_full_screen;
   for (const Tile& tile : grid->tiles) {
     if (!tile.view_id || !popupSupported(tile)) continue;
-    String name = tile.title;
-    if (!name.length()) name = haBridgeConfig.findSensorName(tile.sensor_entity);
-    if (!name.length()) name = tile.sensor_entity;
-    name = boundedLabel(name, 80);
+    const String name = targetName(tile);
     JsonObject option = options.createNestedObject();
     option["id"] = "tile:" + String(tile.view_id);
     option["label"] = path + " / " + name + " [t:" + String(tile.view_id) + "]";
@@ -228,7 +278,7 @@ void serviceCatalog(uint32_t now) {
           destination.c_str(), payload.c_str(), true, 1000)) return;
   for (const Tile& tile : grid->tiles) {
     if (tile.view_id && popupSupported(tile)) {
-      targets.push_back({tile.view_id, folder, fullScreenSupported(tile)});
+      targets.push_back({tile.view_id, folder, fullScreenSupported(tile), hoursSupported(tile)});
     }
   }
   ++catalog_page;
@@ -249,8 +299,9 @@ size_t firstRequiredFolderStep(const std::vector<uint16_t>& path) {
 
 void servicePending(uint32_t now) {
   if (!pending.active) return;
+  // A tap's target needs no Bridge; the View command does.
   if (pending.revision != tileConfig.viewRevision() ||
-      now - pending.started > 60000 || !networkManager.isMqttConnected()) {
+      now - pending.started > 60000 || (!pending.local && !networkManager.isMqttConnected())) {
     cancelPending();
     return;
   }
@@ -294,10 +345,125 @@ void servicePending(uint32_t now) {
   }
   remote_opening = true;
   camera_popup_open_next_in_full_screen(pending.full);
+  weather_popup_open_next_on_today(pending.hours);
   const bool opened = tiles_open_view_popup(pending.tile);
   camera_popup_open_next_in_full_screen(false);
+  weather_popup_open_next_on_today(false);
   remote_opening = false;
-  if (opened) cancelPending();
+  if (!opened) return;
+  // A tap's target in another folder: its popup's closing brings the tap's
+  // folder back (serviceTapReturn).
+  if (pending.local && pending.origin != pending.folder) {
+    tap_return.armed = true;
+    tap_return.seen = false;
+    tap_return.origin = pending.origin;
+    tap_return.folder = pending.folder;
+    tap_return.armed_ms = now;
+  }
+  cancelPending();
+}
+
+// The folder of a tap back once its target's popup closed, if the panel
+// still shows the target's folder; sleep, the screensaver, a PIN popup or a
+// folder switch under way wait.
+void serviceTapReturn(uint32_t now) {
+  if (!tap_return.armed) return;
+  // A camera straight in full screen keeps its popup's card hidden while it shows.
+  if ((popup_card && !lv_obj_has_flag(popup_card, LV_OBJ_FLAG_HIDDEN)) || camera_popup_is_visible()) {
+    tap_return.seen = true;
+    return;
+  }
+  if (!tap_return.seen && now - tap_return.armed_ms < kTapReturnWaitMs) return;
+  if (powerManager.isInSleep() || is_image_screensaver_visible() || is_pin_popup_visible() ||
+      tiles_folder_switch_pending() || pending.active) return;
+  tap_return.armed = false;
+  if (uiManager.activeTab() != 0 || tileConfig.getActiveFolderId() != tap_return.folder) return;
+  const FolderEntry* folder = tileConfig.getFolder(tap_return.origin);
+  if (!folder) return;
+  Serial.printf("[View] Tap target closed; back to folder %u\n", static_cast<unsigned>(tap_return.origin));
+  // A PIN popup on the way back takes the theme, not the closed popup's surface.
+  tile_icon_source::open_popup_without_tile();
+  uiManager.requestFolderAccess(tap_return.origin, folder->name, folder->icon_name);
+}
+
+// The folders to read (a copy: reading a grid must not walk the live list).
+std::vector<uint16_t> folderIds() {
+  std::vector<uint16_t> ids;
+  for (const auto& folder : tileConfig.getFolders()) {
+    if (ids.size() == kMaxFolders) break;
+    ids.push_back(folder.id);
+  }
+  return ids;
+}
+
+// The tile a tap's target names, and its folder: the active grid, then the
+// catalog, then (before the catalog is complete) every folder's grid.
+bool locateTapTarget(const tile_tap_target::Target& target, uint16_t& folder_out) {
+  auto fits = [&](const Tile& tile) {
+    switch (target.kind) {
+      case tile_tap_target::Kind::Popup: return popupSupported(tile);
+      case tile_tap_target::Kind::FullScreen: return fullScreenSupported(tile);
+      case tile_tap_target::Kind::Hours: return hoursSupported(tile);
+      default: return false;
+    }
+  };
+  for (const Tile& tile : tileConfig.getActiveGrid().tiles) {
+    if (tile.view_id != target.view_id) continue;
+    if (!fits(tile)) return false;
+    folder_out = tileConfig.getActiveFolderId();
+    return true;
+  }
+  if (catalog_complete && catalog_revision == tileConfig.viewRevision()) {
+    for (const Target& entry : targets) {
+      if (entry.id != target.view_id) continue;
+      const bool fit = target.kind == tile_tap_target::Kind::Popup ||
+                       (target.kind == tile_tap_target::Kind::FullScreen && entry.camera) ||
+                       (target.kind == tile_tap_target::Kind::Hours && entry.weather);
+      if (!fit) return false;
+      folder_out = entry.folder;
+      return true;
+    }
+    return false;
+  }
+  auto grid = std::unique_ptr<TileGridConfig>(new (std::nothrow) TileGridConfig());
+  if (!grid) return false;
+  for (const uint16_t folder : folderIds()) {
+    if (!tileConfig.loadFolderGrid(folder, *grid)) continue;
+    for (const Tile& tile : grid->tiles) {
+      if (tile.view_id != target.view_id) continue;
+      if (!fits(tile)) return false;
+      folder_out = folder;
+      return true;
+    }
+  }
+  return false;
+}
+
+// Appends `text` as a JSON string body (quotes and control characters
+// escaped).
+void appendJsonText(String& out, const String& text) {
+  for (size_t i = 0; i < text.length(); ++i) {
+    const char c = text[i];
+    if (c == '"' || c == '\\') {
+      out += '\\';
+      out += c;
+    } else if (static_cast<uint8_t>(c) < 0x20) {
+      char escaped[8];
+      snprintf(escaped, sizeof(escaped), "\\u%04x", static_cast<unsigned>(static_cast<uint8_t>(c)));
+      out += escaped;
+    } else {
+      out += c;
+    }
+  }
+}
+
+void appendTapOption(String& json, bool& first, const String& id, const String& label) {
+  json += first ? "{\"id\":\"" : ",{\"id\":\"";
+  first = false;
+  appendJsonText(json, id);
+  json += "\",\"label\":\"";
+  appendJsonText(json, label);
+  json += "\"}";
 }
 
 // full: the camera popup shows its full screen (older Bridges ignore it and
@@ -379,7 +545,10 @@ void viewNavigationReopenPopup(uint16_t view_id) {
     // Only a tile that still shows the same entity reopens its popup. Camera
     // keeps its open stream: reopening would restart it on every save.
     if (popupSupported(tile) && tile.type != TILE_CAMERA && tile.sensor_entity == popup_entity) {
+      // The same popup again, never a Sensor's "Tap opens" target instead.
+      remote_opening = true;
       tiles_open_view_popup(view_id);
+      remote_opening = false;
     }
     return;
   }
@@ -457,17 +626,11 @@ bool viewNavigationHandleMessage(const char* incoming_topic, const char* payload
   }
   if (!found || !tileConfig.folderExists(folder)) return true;
   std::vector<uint16_t> path;
-  uint16_t ancestor = folder;
-  for (size_t depth = 0; depth < kMaxFolders; ++depth) {
-    const FolderEntry* entry = tileConfig.getFolder(ancestor);
-    if (!entry) return true;
-    path.insert(path.begin(), ancestor);
-    if (ancestor == 0) break;
-    if (entry->parent_id == ancestor || depth + 1 == kMaxFolders) return true;
-    ancestor = entry->parent_id;
-  }
+  if (!folderPath(folder, path)) return true;
   const size_t first_step = firstRequiredFolderStep(path);
   cancelPending();
+  // The View command decides where the panel goes: no tap's return after it.
+  tap_return.armed = false;
   viewNavigationClosePopups();
   hide_pin_popup();
   hide_image_screensaver();
@@ -485,13 +648,77 @@ bool viewNavigationHandleMessage(const char* incoming_topic, const char* payload
   return true;
 }
 
+bool viewNavigationOpenTapTarget(const char* text, uint16_t source_view_id) {
+  // A tile the View command (or another tap's target) opens shows its own
+  // popup: no chain of targets.
+  if (remote_opening) return false;
+  const tile_tap_target::Target target = tile_tap_target::parse(text);
+  if (target.kind == tile_tap_target::Kind::None || target.view_id == source_view_id) return false;
+  uint16_t folder = 0;
+  if (!locateTapTarget(target, folder) || !tileConfig.folderExists(folder)) return false;
+  std::vector<uint16_t> path;
+  if (!folderPath(folder, path)) return false;
+  const size_t first_step = firstRequiredFolderStep(path);
+  cancelPending();
+  // A new tap replaces a return still waiting for its popup.
+  tap_return.armed = false;
+  pending.active = true;
+  pending.local = true;
+  pending.folder = folder;
+  pending.tile = target.view_id;
+  pending.full = target.kind == tile_tap_target::Kind::FullScreen;
+  pending.hours = target.kind == tile_tap_target::Kind::Hours;
+  pending.origin = tileConfig.getActiveFolderId();
+  pending.revision = tileConfig.viewRevision();
+  pending.started = millis();
+  pending.previous_folder = tileConfig.getActiveFolderId();
+  pending.step = first_step;
+  pending.path = std::move(path);
+  service_soon = true;
+  return true;
+}
+
+void viewNavigationAppendTapTargets(String& json) {
+  const auto& tr = i18n::strings(configManager.getConfig().language);
+  json = "{\"targets\":[";
+  bool first = true;
+  auto grid = std::unique_ptr<TileGridConfig>(new (std::nothrow) TileGridConfig());
+  for (const uint16_t folder : folderIds()) {
+    if (!grid) break;
+    if (!tileConfig.loadFolderGrid(folder, *grid)) continue;
+    const String path = folderLabel(folder);
+    if (!path.length()) continue;
+    for (const Tile& tile : grid->tiles) {
+      if (!tile.view_id || !popupSupported(tile)) continue;
+      const String id = String(tile.view_id);
+      const String name = path + " / " + targetName(tile);
+      const String suffix = " [t:" + id + "]";
+      appendTapOption(json, first, "tile:" + id, name + suffix);
+      if (fullScreenSupported(tile)) {
+        appendTapOption(json, first, "full:" + id, name + " (" + tr.camera_view_full_screen + ")" + suffix);
+      }
+      if (hoursSupported(tile)) {
+        appendTapOption(json, first, "hours:" + id, name + " (" + tr.weather_view_by_hour + ")" + suffix);
+      }
+    }
+  }
+  json += "]}";
+}
+
 void viewNavigationService() {
-  if (!networkManager.isMqttConnected()) { cancelPending(); return; }
-  if (!session[0]) return;
+  const bool connected = networkManager.isMqttConnected();
+  // The View command needs the Bridge; a tap's target does not.
+  if (!connected && !pending.local) cancelPending();
   const uint32_t now = millis();
   static uint32_t last_service = 0;
-  if (now - last_service < 100) return;
+  if (!service_soon && now - last_service < 100) return;
+  service_soon = false;
   last_service = now;
+  serviceTapReturn(now);
+  if (!connected || !session[0]) {
+    if (pending.local) servicePending(now);
+    return;
+  }
   if (popup_card && !lv_obj_has_flag(popup_card, LV_OBJ_FLAG_HIDDEN) && popup_source) {
     bool still_configured = false;
     for (const Tile& tile : tileConfig.getActiveGrid().tiles) {

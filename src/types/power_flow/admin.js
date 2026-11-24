@@ -41,6 +41,8 @@
   }
 
   function loadPowerFlowFields(tab, data) {
+    // The Rules: a color bar on the battery charge (icon-colors.js).
+    if (typeof loadIconColorFields === 'function') loadIconColorFields(tab, data);
     const record = String(data?.flow_entities || '');
     const container = document.getElementById(tab + '_power_flow_fields');
     if (container) container.dataset.flowRecord = record;
@@ -56,12 +58,14 @@
   }
 
   function savePowerFlowFields(tab, formData) {
+    if (typeof saveIconColorFields === 'function') saveIconColorFields(tab, formData);
     formData.append('flow_entities', powerFlowRecordFromInputs(tab));
     const bits = powerFlowOptionsFromInputs(tab);
     for (const [name, bit] of POWER_FLOW_OPTIONS) formData.append(name, (bits & bit) ? '1' : '0');
   }
 
   function resetPowerFlowFields(tab) {
+    if (typeof resetIconColorFields === 'function') resetIconColorFields(tab);
     const container = document.getElementById(tab + '_power_flow_fields');
     if (container) delete container.dataset.flowRecord;
     for (const field of POWER_FLOW_FIELDS) {
@@ -268,9 +272,18 @@
     return toneHex(toneFill(card, rgb, true, glow, false).disc);
   }
 
+  // The battery node's color like the panel (renderer.cpp
+  // battery_node_color): pink while it charges, else the tile's Rules bar at
+  // the charge in percent (the rules' own value on this tile), else teal.
+  function powerFlowBatteryNodeColor(record, charging, level) {
+    if (charging) return POWER_FLOW_COLORS.battery;
+    const bar = level !== null && typeof iconColorOwnBar === 'function' ? iconColorOwnBar(record) : null;
+    return bar ? '#' + iconColorHex(iconColorBarColor(bar, level)) : POWER_FLOW_COLORS.batteryOut;
+  }
+
   // Draws the tile like render_power_flow_tile() in display pixels, scaled
   // to the preview tile. `tile`: flow_entities, key_code, span_w, span_h,
-  // title, icon_name.
+  // title, icon_name, icon_colors (the Rules).
   function applyPowerFlowPreview(el, tile, meta) {
     if (!el || typeof POWER_FLOW_LAYOUT === 'undefined') return;
     const L = POWER_FLOW_LAYOUT;
@@ -400,7 +413,7 @@
     if (shown.home) node(l.node.home[0], l.node.home[1], homeColor, 'home-lightning-bolt');
     const level = entity.charge ? powerFlowNumber(values[entity.charge]) : null;
     const charging = input.hasBattery && -input.battery >= POWER_FLOW_IDLE_WATTS;
-    if (shown.battery) node(l.node.battery[0], l.node.battery[1], colorOf.battery,
+    if (shown.battery) node(l.node.battery[0], l.node.battery[1], powerFlowBatteryNodeColor(tile?.icon_colors, charging, level),
       charging ? powerFlowChargingIcon(level) : iconOf(entity.charge || entity.bat) || 'battery');
 
     const gap = r(l.ring) + L.valueGap;

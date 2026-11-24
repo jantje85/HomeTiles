@@ -977,6 +977,9 @@
       if (tile.popup_open_mode !== undefined && tile.popup_open_mode !== null) {
         fd.append('popup_open_mode', tile.popup_open_mode);
       }
+      // "Tap opens" (tile_tap_target.h): older exports open the own popup.
+      // The IDs are this panel's; a target the panel lacks opens the own popup.
+      if (typeof tile.tap_target === 'string') fd.append('tap_target', tile.tap_target);
     } else if (safeType >= 21 && safeType <= 23) {
       const kind = ['number', 'select', 'datetime'][safeType - 21];
       fd.append(kind + '_entity', tile.sensor_entity || tile[kind + '_entity'] || '');

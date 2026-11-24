@@ -1,5 +1,6 @@
 #include "src/types/sensor/web_handler.h"
 
+#include "src/tiles/config/tile_tap_target.h"
 #include "src/types/sensor/gauge_range.h"
 #include "src/types/sensor/sensor_look.h"
 
@@ -32,6 +33,14 @@ void apply_sensor_fields_from_request(WebServer& server, Tile& tile) {
                      : TILE_POPUP_OPEN_LONG_PRESS;
   }
   setTilePopupOpenMode(tile, popup_mode);
+  // "Tap opens" (tile_tap_target.h, kept in key_macro): another tile's popup
+  // or full screen; absent or invalid is the tile's own popup.
+  char tap_target[tile_tap_target::kMaxBytes];
+  tile.key_macro = server.hasArg("tap_target") &&
+                           tile_tap_target::normalize(server.arg("tap_target").c_str(), tap_target,
+                                                      sizeof(tap_target))
+                       ? String(tap_target)
+                       : String();
   tile.sensor_display_mode = 0;
   if (server.hasArg("sensor_display_mode")) {
     int mode = server.arg("sensor_display_mode").toInt();

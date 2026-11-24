@@ -28,6 +28,7 @@
 #include "src/types/sensor/gauge_range.h"
 #include "src/tiles/icons/mdi_icons.h"
 #include "src/network/bridge/entity_search.h"
+#include "src/ui/navigation/view_navigation.h"
 #include <ArduinoJson.h>
 #include <algorithm>
 #include <vector>
@@ -507,6 +508,12 @@ void WebAdminServer::handleGetTiles() {
     out += ",\"icon_colors\":\"";
     appendJsonEscaped(out, tile.icon_colors);
     out += "\"";
+    // A Sensor's "Tap opens" target (tile_tap_target.h), kept in key_macro.
+    if (tile.type == TILE_SENSOR) {
+      out += ",\"tap_target\":\"";
+      appendJsonEscaped(out, tile.key_macro);
+      out += "\"";
+    }
     if (tile.type == TILE_WEATHER) {
       out += ",\"weather_temperature_sensor\":\"";
       appendJsonEscaped(out, tile.weather_temperature_sensor);
@@ -779,6 +786,9 @@ void WebAdminServer::handleSaveTiles() {
   // Update tile data
   if (tile.type != static_cast<TileType>(type)) tile.view_id = 0;
   if (tile.type != static_cast<TileType>(type) && (type == TILE_CLOCK || type == TILE_TEXT || type == TILE_BACK)) tile.sensor_display_mode = 0;
+  // A Sensor's "Tap opens" target (tile_tap_target.h, in key_macro) does not
+  // follow the tile into another type (a Text tile would show it).
+  if (tile.type == TILE_SENSOR && type != TILE_SENSOR) tile.key_macro = "";
   tile.type = static_cast<TileType>(type);
   tile.title = hometiles_title::normalize(server.hasArg("title") ? server.arg("title").c_str() : "").c_str();
   tile.icon_name = server.hasArg("icon_name") ? server.arg("icon_name") : "";
@@ -1583,6 +1593,17 @@ void WebAdminServer::handleStartEntitySearch() {
 }
 
 // How the Bridge's webcams fare, as the Bridge told it (entity_search.h).
+// The Sensor tile's "Tap opens" choices (tile_tap_target.h): the View
+// select's popup and full-screen targets with its names, and each Weather
+// tile's popup on today's hours.
+void WebAdminServer::handleGetViewTargets() {
+  webAdminMarkActivity();
+  server.sendHeader("Cache-Control", "no-store");
+  String json;
+  viewNavigationAppendTapTargets(json);
+  sendChunkedResponse(server, 200, "application/json", json);
+}
+
 void WebAdminServer::handleGetCameraSources() {
   webAdminMarkActivity();
   server.sendHeader("Cache-Control", "no-store");

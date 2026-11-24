@@ -103,6 +103,20 @@ static constexpr bool tileTypeHasIconColors(int type) {
   return tileTypeRulesUseOwnEntity(type) || tileTypeHasFixedIconColorOnly(type);
 }
 
+// The Power flow tile keeps a rules record as well (Tile::icon_colors), with
+// one color bar only: on this tile the rules' own value is the battery charge
+// in percent, and the bar colors the battery node while the battery does not
+// charge (types/power_flow/renderer.cpp battery_node_color; user 2026-11-24).
+// Its header icon and its other nodes never read the record, so the type
+// stays out of tileTypeHasIconColors and every icon path behind it.
+static constexpr bool tileTypeHasBatteryRules(int type) { return type == TILE_POWER_FLOW; }
+
+// Every type that stores a rules record at all: the sidecar, normalization
+// and the Web Admin's Rules section.
+static constexpr bool tileTypeStoresIconColors(int type) {
+  return tileTypeHasIconColors(type) || tileTypeHasBatteryRules(type);
+}
+
 // Numeric states take the color bar ("Icon color by value"), text states the
 // state list ("Icon color by state"); Sensor states can be either.
 static constexpr bool tileTypeIconColorsByValue(int type) {

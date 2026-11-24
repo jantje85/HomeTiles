@@ -4187,13 +4187,35 @@ static void finish_weather_popup_open() {
   }
 }
 
+// weather_popup_open_next_on_today(): the flag for the next opening, and
+// the open popup still owing today's hours (process_weather_popup_queue).
+static bool g_open_next_on_today = false;
+static bool g_today_view_pending = false;
+
+void weather_popup_open_next_on_today(bool on) { g_open_next_on_today = on; }
+
+// Today's hours, like the header's Today button: today's column, else the
+// default day.
+static void show_today_view(WeatherPopupContext* ctx) {
+  String today_date;
+  int today_hour = 0;
+  int day = -1;
+  if (get_local_now_parts(today_date, today_hour)) day = find_active_day_index(ctx, today_date);
+  if (day < 0) day = get_default_day_index(ctx);
+  if (day >= 0) show_day_view(ctx, day);
+}
+
 void show_weather_popup(const WeatherPopupInit& init) {
   const ui_theme::SurfaceScope popup_scope = popup_surface::scope();
+  const bool on_today = g_open_next_on_today;
+  g_open_next_on_today = false;
+  g_today_view_pending = false;
   hide_pin_popup();
   hide_camera_popup();
   hide_climate_popup();
   hide_cover_popup();
   if (!init.entity_id.length()) return;
+  g_today_view_pending = on_today;
   hide_light_popup();
   hide_sensor_popup();
   hide_energy_popup();
@@ -4248,6 +4270,7 @@ void preload_weather_popup() {
 void hide_weather_popup() {
 
   g_weather_open_pending = false;
+  g_today_view_pending = false;
   g_pending_weather_init = WeatherPopupInit{};
   g_weather_body.restore();
   if (!g_weather_popup_ctx || !g_weather_popup_ctx->card || !g_weather_popup_ctx->overlay) return;
@@ -4349,6 +4372,15 @@ void process_weather_popup_queue() {
   if (g_weather_open_pending) {
     finish_weather_popup_open();
     return;
+  }
+  // Opened on today's hours: as soon as the shown forecast is this entity's
+  // and no refresh rebuilds it.
+  if (g_today_view_pending && is_popup_visible(g_weather_popup_ctx) &&
+      g_weather_popup_ctx->has_rendered_data &&
+      g_weather_popup_ctx->rendered_entity_id.equalsIgnoreCase(g_weather_popup_ctx->entity_id) &&
+      !weather_refresh_in_progress(g_weather_popup_ctx)) {
+    g_today_view_pending = false;
+    show_today_view(g_weather_popup_ctx);
   }
   if (g_weather_sensor_refresh_pending) {
     g_weather_sensor_refresh_pending = false;

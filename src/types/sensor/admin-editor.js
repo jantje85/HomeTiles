@@ -164,8 +164,61 @@
     if (typeof syncSwitchChoices === 'function') syncSwitchChoices(tab);
   }
 
+  // "Tap opens" (tile_tap_target.h, stored as tap_target): the tile's own
+  // popup ('', the select's first option, rendered with the page) or another
+  // tile's popup, a Camera's full screen or a Weather popup on today's hours,
+  // named like the View select (GET /api/view_targets, fetched once). A stored
+  // target the list does not hold (yet, or any more) stays selected under its
+  // id until it is changed.
+  let sensorTapTargetsRequest = null;
+  function loadSensorTapTargets() {
+    if (!sensorTapTargetsRequest) {
+      sensorTapTargetsRequest = fetch('/api/view_targets', { cache: 'no-store' })
+        .then(response => response.ok ? response.json() : null)
+        .then(data => Array.isArray(data?.targets) ? data.targets : [])
+        .catch(() => {
+          sensorTapTargetsRequest = null;
+          return [];
+        });
+    }
+    return sensorTapTargetsRequest;
+  }
+
+  function fillSensorTapTargets(select, targets, value) {
+    if (!select) return;
+    const own = select.options?.[0];
+    const options = [own].filter(Boolean);
+    const seen = new Set(['']);
+    for (const target of targets) {
+      const id = String(target?.id ?? '');
+      if (!/^(tile|full|hours):[0-9]{1,5}$/.test(id) || seen.has(id)) continue;
+      seen.add(id);
+      const option = document.createElement('option');
+      option.value = id;
+      option.textContent = String(target?.label ?? id);
+      options.push(option);
+    }
+    if (value && !seen.has(value)) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = value;
+      options.push(option);
+    }
+    select.replaceChildren(...options);
+    select.value = value || '';
+  }
+
+  function setSensorTapTarget(tab, value) {
+    const select = document.getElementById(tab + '_sensor_tap_target');
+    if (!select) return;
+    const wanted = /^(tile|full|hours):[0-9]{1,5}$/.test(String(value || '')) ? String(value) : '';
+    fillSensorTapTargets(select, [], wanted);
+    loadSensorTapTargets().then(targets => fillSensorTapTargets(select, targets, select.value || ''));
+  }
+
   function loadSensorFields(tab, data) {
     loadIconColorFields(tab, data);
+    setSensorTapTarget(tab, data.tap_target || '');
     const prefix = tab;
     const entityEl = document.getElementById(prefix + '_sensor_entity');
     if (entityEl) entityEl.value = data.sensor_entity || '';
@@ -208,6 +261,7 @@
     formData.append('sensor_decimals', document.getElementById(prefix + '_sensor_decimals')?.value || '');
     formData.append('sensor_value_font', document.getElementById(prefix + '_sensor_value_font')?.value || '0');
     formData.append('popup_open_mode', document.getElementById(prefix + '_sensor_popup_open_mode')?.value || '1');
+    formData.append('tap_target', document.getElementById(prefix + '_sensor_tap_target')?.value || '');
     formData.append('sensor_display_mode', document.getElementById(prefix + '_sensor_display_mode')?.value || '0');
     formData.append('sensor_gauge_min', document.getElementById(prefix + '_sensor_gauge_min')?.value || '');
     formData.append('sensor_gauge_max', document.getElementById(prefix + '_sensor_gauge_max')?.value || '');
@@ -231,6 +285,8 @@
     if (fontEl) fontEl.value = '0';
     const popupModeEl = document.getElementById(prefix + '_sensor_popup_open_mode');
     if (popupModeEl) popupModeEl.value = '1';
+    const tapTargetEl = document.getElementById(prefix + '_sensor_tap_target');
+    if (tapTargetEl) tapTargetEl.value = '';
     const displayModeEl = document.getElementById(prefix + '_sensor_display_mode');
     if (displayModeEl) displayModeEl.value = '0';
     setSensorLayoutChoices(tab, 0, false);

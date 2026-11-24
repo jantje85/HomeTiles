@@ -12,6 +12,7 @@
 #include "src/tiles/icons/mdi_icons.h"
 #include "src/network/bridge/ha_bridge_config.h"
 #include "src/ui/popups/sensor/sensor_popup.h"
+#include "src/ui/navigation/view_navigation.h"
 #include <Arduino.h>
 #include <lvgl_private.h>
 #include "src/tiles/runtime/tile_graph_box.h"
@@ -222,6 +223,12 @@ struct SensorEventData {
   bool editable = false;
   // Per-tile icon colors for the popup header icon.
   String icon_colors;
+  // "Tap opens" (tile_tap_target.h): another tile's popup or full screen
+  // instead of this tile's own; empty = its own popup. view_id: this tile.
+  String tap_target;
+  uint16_t view_id = 0;
+  // A missing target is logged once per built tile.
+  bool tap_target_logged = false;
 };
 
 static bool is_disabled_token(const String& value);
@@ -252,6 +259,18 @@ static void sensor_popup_click_cb(lv_event_t* e) {
   if (code != LV_EVENT_SHORT_CLICKED && code != LV_EVENT_LONG_PRESSED) return;
   SensorEventData* data = static_cast<SensorEventData*>(lv_event_get_user_data(e));
   if (!data || !data->entity_id.length()) return;
+  // "Tap opens" another tile's popup: opened like the View command, without
+  // this tile's popup first; a missing target opens the own popup. The press
+  // ends first: it cancels a pending navigation (viewNavigationSource), which
+  // must not be the target queued here.
+  if (data->tap_target.length()) {
+    finish_press_before_popup(e);
+    if (viewNavigationOpenTapTarget(data->tap_target.c_str(), data->view_id)) return;
+    if (!data->tap_target_logged) {
+      data->tap_target_logged = true;
+      Serial.printf("[Sensor] Tap target %s unavailable; opening the tile's own popup\n", data->tap_target.c_str());
+    }
+  }
   SensorPopupInit init;
   init.entity_id = data->entity_id;
   init.title = data->title;
@@ -306,7 +325,8 @@ void sensor_tile_touch_down(lv_obj_t* pressed) {
       const SensorEventData* data = static_cast<const SensorEventData*>(lv_event_dsc_get_user_data(dsc));
       // Only a numeric graph: editable values and state histories keep
       // asking when their popup opens (sensor_popup.cpp request_history_early).
-      if (!data || !data->entity_id.length() || data->editable ||
+      // A tile opening another tile's popup needs no history of its own.
+      if (!data || !data->entity_id.length() || data->editable || data->tap_target.length() ||
           popup_state_history(data->entity_id, haBridgeConfig.findSensorInitialValue(data->entity_id),
                               popup_unit(*data))) {
         return;
@@ -661,6 +681,12 @@ lv_obj_set_style_bg_grad_dir(card, LV_GRAD_DIR_NONE, LV_PART_MAIN | LV_STATE_PRE
       tileTypeIsEditableValue(tile.type),
       tile.icon_colors
     };
+    // "Tap opens" (Sensor tiles only, key_macro). Screensaver tiles keep
+    // their own popup: the screensaver stays over the pages.
+    if (tile.type == TILE_SENSOR && grid_type != GridType::SCREENSAVER) {
+      data->tap_target = tile.key_macro;
+      data->view_id = tile.view_id;
+    }
 
     const lv_event_code_t popup_event =
         (getTilePopupOpenMode(tile) == TILE_POPUP_OPEN_SHORT_PRESS)

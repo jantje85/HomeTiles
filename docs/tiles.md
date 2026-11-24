@@ -73,6 +73,8 @@ Shows a numeric or text-valued `sensor.*` entity. Configure the unit, decimals, 
 
 A local [DS18B20 input](hardware-io.md) can also supply the value without Home Assistant; local inputs have no Home Assistant history popup.
 
+**Tap opens:** instead of its own popup, the tile can open another tile's popup: any tile with a popup in any folder, a Camera tile in full screen, or a Weather tile's popup on today's hours (**By hour**). The list uses the names of the [View select](bridge.md#control-the-displayed-view). The display goes to that tile's folder and opens its popup; when you close it, the display returns to the page you tapped on. If the chosen tile no longer exists, the tile opens its own popup. Tiles on the screensaver always open their own popup.
+
 ### Binary Sensor
 
 Shows a `binary_sensor.*` entity with the matching state and icon, such as Open/Closed or Motion/Clear. Unknown and unavailable states are shown separately.
@@ -201,6 +203,8 @@ Shows the power of the solar panels, the grid, a battery, and the home as nodes,
 </div>
 
 Tap a node to open its sensor's popup.
+
+**Rules:** on this tile the rules color the battery node by the battery's charge in percent (the battery charge sensor). Set a color bar, for example red up to 12 %, amber up to 18 %, yellow up to 30 % and teal from 30 %. The battery stays pink while it charges; without rules, with the rules off, or while the charge is unknown it is teal. The header icon, the other nodes, and the lines keep their colors.
 
 ### Switch
 

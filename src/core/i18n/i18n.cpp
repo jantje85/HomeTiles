@@ -739,6 +739,11 @@ static const Strings kStringsDe = {
     "Alle abspielen",
     "Erster Wochentag:",
     "System",
+    "Auf dieser Kachel färben die Regeln die Batterie nach ihrem Ladestand (in %). Während sie lädt, bleibt die Batterie pink.",
+    "Tippen öffnet",
+    "Eigenes Popup",
+    "Öffnet statt des eigenen Popups das einer anderen Kachel; beim Schließen geht es zurück zu dieser Seite.",
+    "Stündlich",
 };
 
 static const Strings kStringsEn = {
@@ -1473,6 +1478,11 @@ static const Strings kStringsEn = {
     "Play all",
     "First day of the week:",
     "System",
+    "On this tile the rules color the battery by its charge (in %). While it charges, the battery stays pink.",
+    "Tap opens",
+    "Own popup",
+    "Opens another tile's popup instead of this tile's own; closing it returns to this page.",
+    "By hour",
 };
 
 static const Strings kStringsFr = {
@@ -2207,6 +2217,11 @@ static const Strings kStringsFr = {
     "Tout lire",
     "Premier jour de la semaine\u00A0:",
     "Système",
+    "Sur cette tuile, les règles colorent la batterie selon sa charge (en %). Pendant la charge, la batterie reste rose.",
+    "Un appui ouvre",
+    "Popup propre",
+    "Ouvre le popup d'une autre tuile au lieu du sien\u00A0; à la fermeture, retour à cette page.",
+    "Par heure",
 };
 
 static const LocaleProfile kLocaleDe = {
@@ -3359,6 +3374,11 @@ static const Strings kStringsPl = {
     "Odtwórz wszystko",
     "Pierwszy dzień tygodnia:",
     "System",
+    "Na tym kafelku reguły barwią baterię według jej naładowania (w %). Podczas ładowania bateria pozostaje różowa.",
+    "Dotknięcie otwiera",
+    "Własny popup",
+    "Otwiera popup innego kafelka zamiast własnego; zamknięcie wraca na tę stronę.",
+    "Godzinowo",
 };
 
 static const Strings kStringsCs = {
@@ -4063,6 +4083,11 @@ static const Strings kStringsCs = {
     "Přehrát vše",
     "První den týdne:",
     "Systém",
+    "Na této dlaždici pravidla barví baterii podle jejího nabití (v %). Během nabíjení zůstává baterie růžová.",
+    "Klepnutí otevře",
+    "Vlastní vyskakovací okno",
+    "Otevře vyskakovací okno jiné dlaždice místo vlastního; po zavření se vrátí na tuto stránku.",
+    "Po hodinách",
 };
 
 static const Strings kStringsEs = {
@@ -4767,6 +4792,11 @@ static const Strings kStringsEs = {
     "Reproducir todo",
     "Primer día de la semana:",
     "Sistema",
+    "En este mosaico las reglas colorean la batería según su carga (en %). Mientras se carga, la batería sigue rosa.",
+    "Al tocar abre",
+    "Ventana emergente propia",
+    "Abre la ventana emergente de otro mosaico en lugar de la propia; al cerrarla vuelve a esta página.",
+    "Por horas",
 };
 
 static const Strings kStringsSk = {
@@ -5471,6 +5501,11 @@ static const Strings kStringsSk = {
     "Prehrať všetko",
     "Prvý deň týždňa:",
     "Systém",
+    "Na tejto dlaždici pravidlá farbia batériu podľa jej nabitia (v %). Počas nabíjania zostáva batéria ružová.",
+    "Ťuknutie otvorí",
+    "Vlastné vyskakovacie okno",
+    "Otvorí vyskakovacie okno inej dlaždice namiesto vlastného; po zatvorení sa vráti na túto stránku.",
+    "Po hodinách",
 };
 
 static const Strings kStringsRu = {
@@ -6204,6 +6239,11 @@ static const Strings kStringsRu = {
     "Воспроизвести все",
     "Первый день недели:",
     "Система",
+    "На этой плитке правила окрашивают батарею по её заряду (в %). Во время зарядки батарея остаётся розовой.",
+    "Нажатие открывает",
+    "Своё всплывающее окно",
+    "Открывает всплывающее окно другой плитки вместо своего; после закрытия возвращает на эту страницу.",
+    "По часам",
 };
 
 static const LocaleProfile kLocalePl = {

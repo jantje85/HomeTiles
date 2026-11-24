@@ -153,11 +153,22 @@ void append_tile_icon_color_fields_html(String& html, const String& tab_id) {
   append_button(html, "", "source-mode", "data-mode", "auto", tr.tile_icon_color_source_auto);
   append_button(html, "", "source-mode", "data-mode", "rules", tr.tile_icon_color_source_rules);
   html += R"html(</div>
-                  <p class="hint">)html";
+                  <p class="hint" id=")html";
+  html += tab_id;
+  html += R"html(_tile_icon_priority_hint">)html";
   appendHtmlEscaped(html, tr.tile_rules_priority_hint);
   html += R"html(</p>
-                  <p class="hint">)html";
+                  <p class="hint" id=")html";
+  html += tab_id;
+  html += R"html(_tile_icon_source_hint">)html";
   appendHtmlEscaped(html, tr.tile_icon_color_source_hint);
+  html += R"html(</p>
+                  <p class="hint hidden" id=")html";
+  // Power flow only (icon-colors.js iconColorBatteryRules): the rules color
+  // the battery by its charge.
+  html += tab_id;
+  html += R"html(_tile_icon_battery_hint">)html";
+  appendHtmlEscaped(html, tr.tile_rules_power_flow_hint);
   html += R"html(</p>
                 </div>
               </div>

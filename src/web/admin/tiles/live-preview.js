@@ -424,7 +424,8 @@
         span_w: tileSpan('span_w'),
         span_h: tileSpan('span_h'),
         title,
-        icon_name: iconInput?.value || ''
+        icon_name: iconInput?.value || '',
+        icon_colors: typeof collectIconColorRecord === 'function' ? collectIconColorRecord(prefix) : ''
       }, sensorMetaCache);
     } else {
       tileElem.classList.remove('power-flow-tile', 'power-flow-no-card');

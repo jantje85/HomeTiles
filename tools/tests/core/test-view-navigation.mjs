@@ -32,9 +32,12 @@ const harness = String.raw`
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <memory>
+#include <new>
 #include <string>
 #include <vector>
 #include "src/ui/navigation/view_protocol.h"
+#include "src/tiles/config/tile_tap_target.h"
 struct String : std::string {
   using std::string::string;
   String() = default;
@@ -61,8 +64,18 @@ struct TileConfig {
   uint16_t active = 0;
   uint32_t revision = 1;
   TileGridConfig grid;
+  // The other folders' grids, for a Sensor's "Tap opens" target.
+  std::map<uint16_t, TileGridConfig> grids;
   std::vector<FolderEntry> folders{{0,0,"Home","home",false},{1,0,"Room","folder",true},{2,1,"Room","folder",false}};
   const FolderEntry* getFolder(uint16_t id) const { for (const auto& f:folders) if(f.id==id)return &f; return nullptr; }
+  const std::vector<FolderEntry>& getFolders() const { return folders; }
+  bool folderExists(uint16_t id) const { return getFolder(id) != nullptr; }
+  bool loadFolderGrid(uint16_t id, TileGridConfig& out) const {
+    const auto found = grids.find(id);
+    if (found == grids.end()) return false;
+    out = found->second;
+    return true;
+  }
   bool isFolderPinEnabled(uint16_t id) const { const auto* f=getFolder(id); return f && f->pin; }
   const TileGridConfig& getActiveGrid() const { return grid; }
   uint16_t getActiveFolderId() const { return active; }
@@ -131,14 +144,26 @@ void viewNavigationPopupShown(lv_obj_t*,const char*);
 // The camera popup's full-screen request (#65): set just before the opening.
 bool next_full=false, last_open_full=false, camera_full=false;
 void camera_popup_open_next_in_full_screen(bool on){next_full=on;}
+// The Weather popup on today's hours (a Sensor's "hours:<id>" target).
+bool next_hours=false, last_open_hours=false;
+void weather_popup_open_next_on_today(bool on){next_hours=on;}
+uint32_t millis(){return 0;}
+// The catalog a tap's target is looked up in once complete.
+bool catalog_complete=false;
+uint32_t catalog_revision=0;
+bool service_soon=false;
 bool camera_popup_is_full_screen(){return camera_full;}
+// Straight to the full screen the camera popup's card stays hidden while the
+// camera is open (camera_popup.cpp shell_skipped).
+bool camera_visible=false;
+bool camera_popup_is_visible(){return camera_visible;}
 void lv_obj_send_event(lv_obj_t* obj,int event,void*){
   if(event==LV_EVENT_PRESSED)return;
   const auto& tile=tileConfig.grid.tiles[0];
   // Like the renderers: Camera and Media open on a tap, every other type
   // (Weather included) on its popup mode's gesture.
   const int popup_event=tile.type==TILE_CAMERA||tile.type==TILE_MEDIA||tile.popup==1 ? 1:2;
-  if(event==popup_event){++opens;last_open_full=next_full;card.hidden=false;viewNavigationSource(obj);viewNavigationPopupShown(&card,tile.sensor_entity.c_str());}
+  if(event==popup_event){++opens;last_open_full=next_full;last_open_hours=next_hours;card.hidden=false;viewNavigationSource(obj);viewNavigationPopupShown(&card,tile.sensor_entity.c_str());}
   else ++toggles;
 }
 struct ScopedStorageWriteDisplayGuard {};
@@ -148,7 +173,7 @@ int xSemaphoreTake(int,int){return 1;}
 void xSemaphoreGive(int){}
 constexpr int pdTRUE=1;
 int pdMS_TO_TICKS(int value){return value;}
-struct {void println(const char*){}} Serial;
+struct {void println(const char*){} void printf(const char*,...){}} Serial;
 std::map<std::string,uint32_t> counters;
 bool write_ok=true;
 struct Preferences {
@@ -157,7 +182,12 @@ struct Preferences {
   size_t putUInt(const char* key,uint32_t value){if(!write_ok)return 0;counters[key]=value;return 4;}
   void end(){}
 };
-` + definition(navigation, 'struct Pending') + ' pending;\n' + definition(navigation, 'bool popupSupported(')
+` + definition(navigation, 'struct Pending') + ' pending;\n'
+  + definition(navigation, 'struct TapReturn') + ' tap_return;\nconstexpr uint32_t kTapReturnWaitMs = 5000;\n'
+  + definition(navigation, 'struct Target') + ';\nstd::vector<Target> targets;\n'
+  + definition(navigation, 'bool popupSupported(')
+  + definition(navigation, 'bool fullScreenSupported(')
+  + definition(navigation, 'bool hoursSupported(')
   + definition(navigation, 'String folderTarget(')
   + definition(navigation, 'String boundedLabel(')
   + definition(navigation, 'String folderLabel(')
@@ -165,7 +195,12 @@ struct Preferences {
   + definition(navigation, 'void serviceLanguage(')
   + definition(tiles, 'bool tiles_open_view_popup(')
   + definition(navigation, 'size_t firstRequiredFolderStep(')
+  + definition(navigation, 'bool folderPath(')
   + definition(navigation, 'void servicePending(')
+  + definition(navigation, 'void serviceTapReturn(')
+  + definition(navigation, 'std::vector<uint16_t> folderIds(')
+  + definition(navigation, 'bool locateTapTarget(')
+  + definition(navigation, 'bool viewNavigationOpenTapTarget(')
   + definition(navigation, 'struct DisplayedView') + ';\n' + definition(navigation, 'DisplayedView displayedView(')
   + definition(navigation, 'void viewNavigationClosePopups(')
   + definition(navigation, 'void viewNavigationSource(')
@@ -336,6 +371,60 @@ int main(){
   configManager.cfg.language="pl";serviceLanguage();assert(tileConfig.revision==revision+1);
   serviceLanguage();assert(tileConfig.revision==revision+1);
   configManager.cfg.language="en";serviceLanguage();assert(tileConfig.revision==revision+2);
+
+  // A Sensor's "Tap opens" (tile_tap_target.h, user 2026-11-24): no Bridge
+  // needed, the target's folder, its popup (here a Weather popup on today's
+  // hours) without the tapped tile's own, and the tap's folder back once the
+  // target's popup closed.
+  viewNavigationClosePopups();cancelPending();
+  connected=false;uiManager.tab=0;pin_visible=false;sleeping=false;screensaver=false;switch_pending=false;
+  tileConfig.active=0;requests.clear();
+  Tile weather;weather.type=TILE_WEATHER;weather.sensor_entity="weather.home";weather.popup=1;weather.view_id=id;
+  TileGridConfig page;page.tiles[0]=weather;tileConfig.grids[4]=page;
+  Tile sensor;sensor.type=TILE_SENSOR;sensor.sensor_entity="sensor.next_hours";sensor.popup=1;sensor.view_id=77;
+  tileConfig.grid=TileGridConfig{};tileConfig.grid.tiles[0]=sensor;
+  // The tapped tile itself, a missing tile, and a kind the tile lacks: none.
+  assert(!viewNavigationOpenTapTarget("tile:77",77));
+  assert(!viewNavigationOpenTapTarget("tile:9999",77));
+  assert(!viewNavigationOpenTapTarget(("full:"+String(id)).c_str(),77));
+  assert(!viewNavigationOpenTapTarget("own",77)&&!pending.active);
+  assert(viewNavigationOpenTapTarget(("hours:"+String(id)).c_str(),77));
+  assert(pending.active&&pending.local&&pending.hours&&!pending.full&&pending.origin==0&&pending.folder==4&&service_soon);
+  servicePending(100);
+  assert(requests==std::vector<uint16_t>{4}&&tileConfig.active==4&&pending.active);
+  tileConfig.grid=page;object.source=id;before=opens;
+  servicePending(200);
+  assert(opens==before+1&&last_open_hours&&!next_hours&&!pending.active&&tap_return.armed);
+  serviceTapReturn(300);assert(tap_return.armed&&tap_return.seen);
+  card.hidden=true;requests.clear();serviceTapReturn(400);
+  assert(!tap_return.armed&&requests==std::vector<uint16_t>{0}&&tileConfig.active==0);
+  // The View command's (or a reopened) tile shows its own popup: no chain.
+  tileConfig.grid=TileGridConfig{};tileConfig.grid.tiles[0]=sensor;
+  remote_opening=true;assert(!viewNavigationOpenTapTarget(("hours:"+String(id)).c_str(),77));remote_opening=false;
+  // A target on the page of the tap opens there and arms no return.
+  tileConfig.grid.tiles[1]=weather;g_tiles_objs[0][1]=&object;
+  assert(viewNavigationOpenTapTarget(("tile:"+String(id)).c_str(),77)&&pending.folder==0&&!pending.hours);
+  requests.clear();servicePending(500);
+  assert(requests.empty()&&!pending.active&&!tap_return.armed);
+  // Gone elsewhere meanwhile: no return.
+  tileConfig.grid=TileGridConfig{};tileConfig.grid.tiles[0]=sensor;g_tiles_objs[0][1]=nullptr;
+  assert(viewNavigationOpenTapTarget(("hours:"+String(id)).c_str(),77));
+  servicePending(600);tileConfig.grid=page;servicePending(700);assert(tap_return.armed);
+  serviceTapReturn(750);assert(tap_return.seen);
+  card.hidden=true;tileConfig.active=2;requests.clear();serviceTapReturn(800);
+  assert(!tap_return.armed&&requests.empty());
+  // A camera target straight in full screen: its card stays hidden while the
+  // camera shows, which is no closing (on the panel 2026-11-24 the radar went
+  // back to Home on its own); its closing brings the tap's page back.
+  tileConfig.grid=TileGridConfig{};tileConfig.grid.tiles[0]=sensor;tileConfig.active=0;
+  assert(viewNavigationOpenTapTarget(("hours:"+String(id)).c_str(),77));
+  servicePending(900);tileConfig.grid=page;servicePending(1000);assert(tap_return.armed);
+  card.hidden=true;camera_visible=true;requests.clear();
+  serviceTapReturn(1000+kTapReturnWaitMs+1);serviceTapReturn(1000+3*kTapReturnWaitMs);
+  assert(tap_return.armed&&tap_return.seen&&requests.empty()&&tileConfig.active==4);
+  camera_visible=false;serviceTapReturn(1000+3*kTapReturnWaitMs+100);
+  assert(!tap_return.armed&&requests==std::vector<uint16_t>{0}&&tileConfig.active==0);
+  connected=true;
 }
 `;
 

@@ -4656,7 +4656,8 @@ async function saveGestureEdge(select) {
   const ICON_COLOR_ENTITY_FIELDS = [['1', '_sensor_entity'], ['5', '_switch_entity'], ['12', '_weather_entity'],
     ['14', '_energy_entity'], ['15', '_media_entity'], ['17', '_climate_entity'], ['19', '_cover_entity'],
     ['20', '_binary_sensor_entity'], ['21', '_number_entity'], ['22', '_select_entity'], ['23', '_datetime_entity'],
-    ['24', '_lock_entity'], ['25', '_alarm_entity'], ['26', '_fan_entity'], ['29', '_vacuum_entity']];
+    ['24', '_lock_entity'], ['25', '_alarm_entity'], ['26', '_fan_entity'], ['29', '_vacuum_entity'],
+    ['28', '_flow_battery_charge_entity']];
   // Domains shown by the Switch tile (tile_icon_source.cpp switch_domain).
   const ICON_COLOR_SWITCH_DOMAINS = ['light', 'switch', 'input_boolean', 'automation', 'fan',
     'humidifier', 'remote', 'siren'];
@@ -4665,6 +4666,13 @@ async function saveGestureEdge(select) {
   const ICON_COLOR_ROW_TYPES = ['1', '20', '22', '23'];
   // Media: icon color and tile color "From cover" (the "cover" line).
   const ICON_COLOR_MEDIA_TYPE = '15';
+  // Power flow (user 2026-11-24): Rules with one color bar whose value is the
+  // battery charge in percent; it colors the battery node while the battery
+  // does not charge. No fixed icon color, fill, other entity, entity color or
+  // state lines (tile_type_policy.h tileTypeHasBatteryRules,
+  // tile_icon_colors.h normalize_own_bar, power_flow/renderer.cpp
+  // battery_node_color); the header icon keeps its own color.
+  const ICON_COLOR_BATTERY_TYPE = '28';
   const ICON_COLOR_MAX_STOPS = 6;
   const ICON_COLOR_MAX_ROWS = 6;
   const ICON_COLOR_MAX_VALUE_BYTES = 32;
@@ -4688,6 +4696,11 @@ async function saveGestureEdge(select) {
 
   function tileTypeHasFixedIconColorOnly(typeValue) {
     return ICON_COLOR_FIXED_TYPES.includes(String(typeValue ?? '0'));
+  }
+
+  // tileTypeHasBatteryRules(): the Power flow tile's battery Rules.
+  function iconColorBatteryRules(typeValue) {
+    return String(typeValue ?? '') === ICON_COLOR_BATTERY_TYPE;
   }
 
   // ---- Record model (mirrors tile_icon_colors.h) ----
@@ -4880,6 +4893,31 @@ async function saveGestureEdge(select) {
     if (!iconColorIsV2(text)) return null;
     const line = text.split('\n').slice(2).find(candidate => candidate.startsWith('src '));
     return line === undefined ? null : iconColorParseSource(line);
+  }
+
+  // own_bar(): the color bar that colors from the tile's own value (no rule
+  // layer, or an enabled "src rules self" that colors the icon), or null.
+  // On the Power flow tile that value is the battery charge in percent.
+  function iconColorOwnBar(record) {
+    const text = String(record ?? '');
+    if (!iconColorIsV2(text) || !iconColorOwnStateColorsIcon(text)) return null;
+    const line = text.split('\n').slice(2).find(candidate => candidate.startsWith('bar '));
+    return line === undefined ? null : iconColorParseBar(line);
+  }
+
+  // normalize_own_bar(): the Power flow tile's record, "v2", an empty fixed
+  // color, "src rules self off" while its Rules are off and one color bar
+  // without stop icons; '' without a valid bar.
+  function normalizePowerFlowBatteryRecord(record) {
+    const text = String(record ?? '');
+    if (!iconColorIsV2(text)) return '';
+    const line = text.split('\n').slice(2).find(candidate => candidate.startsWith('bar '));
+    const bar = line === undefined ? null : iconColorParseBar(line);
+    if (!bar) return '';
+    const layer = iconColorRecordSource(text);
+    const off = !!layer && layer.mode === 'rules' && layer.self && !layer.enabled;
+    return 'v2\n' + (off ? '\nsrc rules self off' : '') + '\nbar ' + bar.mode + ' ' + bar.minText + ' ' + bar.maxText +
+      bar.stops.map(stop => ' ' + stop.position + ':' + iconColorHex(stop.color)).join('');
   }
 
   // mix_colors(): per 8-bit channel with a weight of 0..1024, rounded.
@@ -5470,6 +5508,8 @@ async function saveGestureEdge(select) {
         ? iconColorFormatValue(range.min + stop.position / 1000 * (range.max - range.min), range.max - range.min)
         : '';
       icons[index].style.left = left;
+      // The Power flow battery keeps Home Assistant's icon: no stop icons.
+      icons[index].classList.toggle('hidden', iconColorBatteryRules(iconColorTypeOf(tab)));
       renderIconColorIconButton(tab, icons[index], stop.icon || '', '#' + iconColorHex(stop.color));
     });
     const remove = handles.querySelector('[data-icon-color="stop-remove"]');
@@ -5607,7 +5647,8 @@ async function saveGestureEdge(select) {
   // (another entity without a choice, or switched off at the defaults).
   function readIconColorSource(tab) {
     const type = iconColorTypeOf(tab);
-    const own = ICON_COLOR_OWN_TYPES.includes(type) && iconColorEl(tab, '_tile_icon_source_kind')?.value !== 'other';
+    const own = (ICON_COLOR_OWN_TYPES.includes(type) || iconColorBatteryRules(type)) &&
+      iconColorEl(tab, '_tile_icon_source_kind')?.value !== 'other';
     const entity = String(iconColorEl(tab, '_tile_icon_source')?.value || '').trim();
     if (!own && !iconColorValidEntity(entity)) return null;
     return {
@@ -5632,8 +5673,28 @@ async function saveGestureEdge(select) {
     set('_tile_icon_source_mode', layer?.mode === 'auto' ? 'auto' : 'rules');
   }
 
+  // The bar's record line ("bar <mode> <min> <max> P:RRGGBB[,<icon>] ...").
+  function iconColorBarLine(tab, bar) {
+    // A number with inner spaces is invalid rather than a second token.
+    const number = suffix => {
+      const text = iconColorTrim(iconColorEl(tab, suffix)?.value ?? '');
+      return /^[^ \t\r]+$/.test(text) ? text : '-';
+    };
+    return ['bar', bar.mode, number('_tile_icon_bar_min'), number('_tile_icon_bar_max')]
+      .concat(bar.stops.map(stop => stop.position + ':' + iconColorHex(stop.color) + iconColorIconSuffix(stop.icon)))
+      .join(' ');
+  }
+
   function collectIconColorRecord(tab) {
     const type = iconColorTypeOf(tab);
+    if (iconColorBatteryRules(type)) {
+      // Power flow: the bar alone, on the battery charge.
+      const bar = readIconColorBar(tab);
+      if (bar.mode === 'off') return '';
+      const on = iconColorEl(tab, '_tile_icon_rules_on')?.value === '1';
+      return normalizePowerFlowBatteryRecord(['v2', ''].concat(on ? [] : ['src rules self off'],
+        [iconColorBarLine(tab, bar)]).join('\n'));
+    }
     const input = iconColorEl(tab, '_tile_icon_color');
     // Media "From cover": the icon takes the cover color instead of its own.
     const media = type === ICON_COLOR_MEDIA_TYPE;
@@ -5645,16 +5706,7 @@ async function saveGestureEdge(select) {
     if (coverIcon) lines.push('cover icon');
     const layer = ICON_COLOR_TYPES.includes(type) ? readIconColorSource(tab) : null;
     const bar = readIconColorBar(tab);
-    if (bar.mode !== 'off') {
-      // A number with inner spaces is invalid rather than a second token.
-      const number = suffix => {
-        const text = iconColorTrim(iconColorEl(tab, suffix)?.value ?? '');
-        return /^[^ \t\r]+$/.test(text) ? text : '-';
-      };
-      lines.push(['bar', bar.mode, number('_tile_icon_bar_min'), number('_tile_icon_bar_max')]
-        .concat(bar.stops.map(stop => stop.position + ':' + iconColorHex(stop.color) + iconColorIconSuffix(stop.icon)))
-        .join(' '));
-    }
+    if (bar.mode !== 'off') lines.push(iconColorBarLine(tab, bar));
     const binaryOwn = type === '20' && (!layer || layer.self);
     const rows = binaryOwn ? readIconColorBinaryRows(tab) : readIconColorRows(tab);
     for (const row of rows) {
@@ -5697,11 +5749,13 @@ async function saveGestureEdge(select) {
     const block = iconColorEl(tab, '_tile_icon_color_fields');
     if (!block) return;
     const type = iconColorTypeOf(tab);
-    const visible = tileTypeHasIconColors(type);
+    // Power flow: the Rules alone, a color bar on the battery charge.
+    const battery = iconColorBatteryRules(type);
+    const visible = tileTypeHasIconColors(type) || battery;
     // Tile color "From icon color" lives with the tile color (grid-preview.js).
     if (typeof syncTileColorMode === 'function') syncTileColorMode(tab);
     block.classList.toggle('hidden', !visible);
-    iconColorEl(tab, '_tile_icon_color_fixed')?.classList.toggle('hidden', !visible);
+    iconColorEl(tab, '_tile_icon_color_fixed')?.classList.toggle('hidden', !visible || battery);
     // Icon color: Automatic (unset), Custom (the color field) or, on Media
     // only, From cover.
     const media = type === ICON_COLOR_MEDIA_TYPE;
@@ -5719,15 +5773,19 @@ async function saveGestureEdge(select) {
     });
     if (typeof fitChoiceRows === 'function') fitChoiceRows(tab);
     if (!visible) return;
-    const own = ICON_COLOR_OWN_TYPES.includes(type);
+    const own = ICON_COLOR_OWN_TYPES.includes(type) || battery;
     const kindInput = iconColorEl(tab, '_tile_icon_source_kind');
     const kind = own && kindInput?.value !== 'other' ? 'self' : 'other';
     const on = iconColorEl(tab, '_tile_icon_rules_on')?.value === '1';
     const mode = iconColorEl(tab, '_tile_icon_source_mode')?.value === 'auto' ? 'auto' : 'rules';
     iconColorEl(tab, '_tile_icon_source_section')?.classList.remove('hidden');
     iconColorEl(tab, '_tile_icon_rules_body')?.classList.toggle('hidden', !on);
-    iconColorEl(tab, '_tile_icon_source_kinds')?.classList.toggle('hidden', !own);
+    iconColorEl(tab, '_tile_icon_source_kinds')?.classList.toggle('hidden', !own || battery);
     iconColorEl(tab, '_tile_icon_source')?.classList.toggle('hidden', kind !== 'other');
+    iconColorEl(tab, '_tile_icon_source_modes')?.classList.toggle('hidden', battery);
+    iconColorEl(tab, '_tile_icon_priority_hint')?.classList.toggle('hidden', battery);
+    iconColorEl(tab, '_tile_icon_source_hint')?.classList.toggle('hidden', battery);
+    iconColorEl(tab, '_tile_icon_battery_hint')?.classList.toggle('hidden', !battery);
     iconColorMarkActive(tab, 'rules-on', on ? '1' : '0');
     iconColorMarkActive(tab, 'source-kind', kind);
     iconColorMarkActive(tab, 'source-mode', mode);
@@ -5735,7 +5793,9 @@ async function saveGestureEdge(select) {
     let showBinary = false;
     let showBar = false;
     let showRows = false;
-    if (on && mode === 'rules' && layer) {
+    if (on && battery && layer) {
+      showBar = true;
+    } else if (on && mode === 'rules' && layer) {
       const sensorBar = ICON_COLOR_BAR_TYPES.includes(type);
       const sensorRows = ICON_COLOR_ROW_TYPES.includes(type);
       if (kind === 'self' && type === '20') {
@@ -5796,7 +5856,7 @@ async function saveGestureEdge(select) {
     writeIconColorRows(tab, parsed.rows);
     writeIconColorSource(tab, parsed.source);
     // Records without a layer (b40) keep their own rules switched on.
-    const own = ICON_COLOR_OWN_TYPES.includes(type);
+    const own = ICON_COLOR_OWN_TYPES.includes(type) || iconColorBatteryRules(type);
     const on = parsed.source ? parsed.source.enabled : own && (!!parsed.bar || parsed.rows.length > 0);
     const onInput = iconColorEl(tab, '_tile_icon_rules_on');
     if (onInput) onInput.value = on ? '1' : '0';
@@ -7922,6 +7982,10 @@ async function saveGestureEdge(select) {
     bindLive(decimalsInput, 'input', 'sensorDecimals', () => { updateSensorValuePreview(tab); updateDraft(tab); scheduleAutoSave(tab); });
     bindLive(valueFontSelect, 'change', 'sensorValueFont', () => { updateTilePreview(tab); updateDraft(tab); scheduleAutoSave(tab); });
     bindLive(sensorPopupModeSelect, 'change', 'sensorPopupMode', () => { updateDraft(tab); scheduleAutoSave(tab); });
+    // "Tap opens" (tile_tap_target.h): no preview change, a draft and a save.
+    bindLive(document.getElementById(prefix + '_sensor_tap_target'), 'change', 'sensorTapTarget', () => {
+      updateDraft(tab); scheduleAutoSave(tab);
+    });
     bindLive(displayModeSelect, 'change', 'sensorDisplayMode', () => { syncGaugeUi(tab); updateTilePreview(tab); updateDraft(tab); scheduleAutoSave(tab); });
     // The Sensor menu's choices set the display mode (admin-editor.js).
     for (const field of ['sensor_layout', 'sensor_form', 'sensor_orientation', 'sensor_ring', 'sensor_place']) {
@@ -8659,7 +8723,8 @@ async function saveGestureEdge(select) {
         span_w: tileSpan('span_w'),
         span_h: tileSpan('span_h'),
         title,
-        icon_name: iconInput?.value || ''
+        icon_name: iconInput?.value || '',
+        icon_colors: typeof collectIconColorRecord === 'function' ? collectIconColorRecord(prefix) : ''
       }, sensorMetaCache);
     } else {
       tileElem.classList.remove('power-flow-tile', 'power-flow-no-card');
@@ -10251,6 +10316,9 @@ async function saveGestureEdge(select) {
       if (tile.popup_open_mode !== undefined && tile.popup_open_mode !== null) {
         fd.append('popup_open_mode', tile.popup_open_mode);
       }
+      // "Tap opens" (tile_tap_target.h): older exports open the own popup.
+      // The IDs are this panel's; a target the panel lacks opens the own popup.
+      if (typeof tile.tap_target === 'string') fd.append('tap_target', tile.tap_target);
     } else if (safeType >= 21 && safeType <= 23) {
       const kind = ['number', 'select', 'datetime'][safeType - 21];
       fd.append(kind + '_entity', tile.sensor_entity || tile[kind + '_entity'] || '');
@@ -17126,8 +17194,61 @@ function maybeFillTitleFromSensor(tab) {
     if (typeof syncSwitchChoices === 'function') syncSwitchChoices(tab);
   }
 
+  // "Tap opens" (tile_tap_target.h, stored as tap_target): the tile's own
+  // popup ('', the select's first option, rendered with the page) or another
+  // tile's popup, a Camera's full screen or a Weather popup on today's hours,
+  // named like the View select (GET /api/view_targets, fetched once). A stored
+  // target the list does not hold (yet, or any more) stays selected under its
+  // id until it is changed.
+  let sensorTapTargetsRequest = null;
+  function loadSensorTapTargets() {
+    if (!sensorTapTargetsRequest) {
+      sensorTapTargetsRequest = fetch('/api/view_targets', { cache: 'no-store' })
+        .then(response => response.ok ? response.json() : null)
+        .then(data => Array.isArray(data?.targets) ? data.targets : [])
+        .catch(() => {
+          sensorTapTargetsRequest = null;
+          return [];
+        });
+    }
+    return sensorTapTargetsRequest;
+  }
+
+  function fillSensorTapTargets(select, targets, value) {
+    if (!select) return;
+    const own = select.options?.[0];
+    const options = [own].filter(Boolean);
+    const seen = new Set(['']);
+    for (const target of targets) {
+      const id = String(target?.id ?? '');
+      if (!/^(tile|full|hours):[0-9]{1,5}$/.test(id) || seen.has(id)) continue;
+      seen.add(id);
+      const option = document.createElement('option');
+      option.value = id;
+      option.textContent = String(target?.label ?? id);
+      options.push(option);
+    }
+    if (value && !seen.has(value)) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = value;
+      options.push(option);
+    }
+    select.replaceChildren(...options);
+    select.value = value || '';
+  }
+
+  function setSensorTapTarget(tab, value) {
+    const select = document.getElementById(tab + '_sensor_tap_target');
+    if (!select) return;
+    const wanted = /^(tile|full|hours):[0-9]{1,5}$/.test(String(value || '')) ? String(value) : '';
+    fillSensorTapTargets(select, [], wanted);
+    loadSensorTapTargets().then(targets => fillSensorTapTargets(select, targets, select.value || ''));
+  }
+
   function loadSensorFields(tab, data) {
     loadIconColorFields(tab, data);
+    setSensorTapTarget(tab, data.tap_target || '');
     const prefix = tab;
     const entityEl = document.getElementById(prefix + '_sensor_entity');
     if (entityEl) entityEl.value = data.sensor_entity || '';
@@ -17170,6 +17291,7 @@ function maybeFillTitleFromSensor(tab) {
     formData.append('sensor_decimals', document.getElementById(prefix + '_sensor_decimals')?.value || '');
     formData.append('sensor_value_font', document.getElementById(prefix + '_sensor_value_font')?.value || '0');
     formData.append('popup_open_mode', document.getElementById(prefix + '_sensor_popup_open_mode')?.value || '1');
+    formData.append('tap_target', document.getElementById(prefix + '_sensor_tap_target')?.value || '');
     formData.append('sensor_display_mode', document.getElementById(prefix + '_sensor_display_mode')?.value || '0');
     formData.append('sensor_gauge_min', document.getElementById(prefix + '_sensor_gauge_min')?.value || '');
     formData.append('sensor_gauge_max', document.getElementById(prefix + '_sensor_gauge_max')?.value || '');
@@ -17193,6 +17315,8 @@ function maybeFillTitleFromSensor(tab) {
     if (fontEl) fontEl.value = '0';
     const popupModeEl = document.getElementById(prefix + '_sensor_popup_open_mode');
     if (popupModeEl) popupModeEl.value = '1';
+    const tapTargetEl = document.getElementById(prefix + '_sensor_tap_target');
+    if (tapTargetEl) tapTargetEl.value = '';
     const displayModeEl = document.getElementById(prefix + '_sensor_display_mode');
     if (displayModeEl) displayModeEl.value = '0';
     setSensorLayoutChoices(tab, 0, false);
@@ -17385,6 +17509,8 @@ function maybeFillTitleFromEnergy(tab) {
   }
 
   function loadPowerFlowFields(tab, data) {
+    // The Rules: a color bar on the battery charge (icon-colors.js).
+    if (typeof loadIconColorFields === 'function') loadIconColorFields(tab, data);
     const record = String(data?.flow_entities || '');
     const container = document.getElementById(tab + '_power_flow_fields');
     if (container) container.dataset.flowRecord = record;
@@ -17400,12 +17526,14 @@ function maybeFillTitleFromEnergy(tab) {
   }
 
   function savePowerFlowFields(tab, formData) {
+    if (typeof saveIconColorFields === 'function') saveIconColorFields(tab, formData);
     formData.append('flow_entities', powerFlowRecordFromInputs(tab));
     const bits = powerFlowOptionsFromInputs(tab);
     for (const [name, bit] of POWER_FLOW_OPTIONS) formData.append(name, (bits & bit) ? '1' : '0');
   }
 
   function resetPowerFlowFields(tab) {
+    if (typeof resetIconColorFields === 'function') resetIconColorFields(tab);
     const container = document.getElementById(tab + '_power_flow_fields');
     if (container) delete container.dataset.flowRecord;
     for (const field of POWER_FLOW_FIELDS) {
@@ -17612,9 +17740,18 @@ function maybeFillTitleFromEnergy(tab) {
     return toneHex(toneFill(card, rgb, true, glow, false).disc);
   }
 
+  // The battery node's color like the panel (renderer.cpp
+  // battery_node_color): pink while it charges, else the tile's Rules bar at
+  // the charge in percent (the rules' own value on this tile), else teal.
+  function powerFlowBatteryNodeColor(record, charging, level) {
+    if (charging) return POWER_FLOW_COLORS.battery;
+    const bar = level !== null && typeof iconColorOwnBar === 'function' ? iconColorOwnBar(record) : null;
+    return bar ? '#' + iconColorHex(iconColorBarColor(bar, level)) : POWER_FLOW_COLORS.batteryOut;
+  }
+
   // Draws the tile like render_power_flow_tile() in display pixels, scaled
   // to the preview tile. `tile`: flow_entities, key_code, span_w, span_h,
-  // title, icon_name.
+  // title, icon_name, icon_colors (the Rules).
   function applyPowerFlowPreview(el, tile, meta) {
     if (!el || typeof POWER_FLOW_LAYOUT === 'undefined') return;
     const L = POWER_FLOW_LAYOUT;
@@ -17744,7 +17881,7 @@ function maybeFillTitleFromEnergy(tab) {
     if (shown.home) node(l.node.home[0], l.node.home[1], homeColor, 'home-lightning-bolt');
     const level = entity.charge ? powerFlowNumber(values[entity.charge]) : null;
     const charging = input.hasBattery && -input.battery >= POWER_FLOW_IDLE_WATTS;
-    if (shown.battery) node(l.node.battery[0], l.node.battery[1], colorOf.battery,
+    if (shown.battery) node(l.node.battery[0], l.node.battery[1], powerFlowBatteryNodeColor(tile?.icon_colors, charging, level),
       charging ? powerFlowChargingIcon(level) : iconOf(entity.charge || entity.bat) || 'battery');
 
     const gap = r(l.ring) + L.valueGap;
