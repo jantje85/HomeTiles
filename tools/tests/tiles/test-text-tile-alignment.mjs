@@ -51,8 +51,9 @@ for (const [table, words] of Object.entries({kStringsEn: ['"Horizontal"', '"Vert
   kStringsPl: ['"W poziomie"', '"W pionie"', '"Góra"', '"Środek"', '"Dół"']})) {
   const start = i18n.indexOf(`static const Strings ${table} = {`);
   const body = i18n.slice(start, i18n.indexOf('};', start));
-  // Near the table's end (the page texts, b413, came after them).
-  const tail = body.slice(-1400);
+  // Near the table's end (the page texts, b413, and the Sensor forecast
+  // hints, 2026-11-26, came after them).
+  const tail = body.slice(-2400);
   for (const word of words) assert.ok(tail.includes(word), `${table} ${word}`);
 }
 

@@ -112,7 +112,10 @@ int main(){
  t=flow("sensor.pv\n\n\n\nsensor.home\nsensor.heating");normalizeFlowEntities(t);assert(flowEntityAt(t.flow_entities,5)=="sensor.heating");
  std::string many;for(int i=0;i<20;++i){many+="sensor.n"+std::to_string(i)+"\n";}
  t=flow(many.c_str());normalizeFlowEntities(t);assert(flowEntityAt(t.flow_entities,11)=="sensor.n11"&&flowEntityAt(t.flow_entities,12).empty());
- t=flow("sensor.pv");t.type=TILE_SENSOR;normalizeFlowEntities(t);assert(t.flow_entities.empty());
+ t=flow("sensor.pv");t.type=TILE_WEATHER;normalizeFlowEntities(t);assert(t.flow_entities.empty());
+ // A Sensor keeps one line: its forecast entity (sensor_forecast.h).
+ t=flow(" sensor.price_forecast \nsensor.x");t.type=TILE_SENSOR;normalizeFlowEntities(t);assert(t.flow_entities=="sensor.price_forecast");
+ t=flow("no_domain");t.type=TILE_SENSOR;normalizeFlowEntities(t);assert(t.flow_entities.empty());
  // A Vacuum keeps one line: its chosen map, an image or camera entity.
  t=flow(" camera.robo_map \nsensor.x");t.type=TILE_VACUUM;normalizeFlowEntities(t);assert(t.flow_entities=="camera.robo_map");
  t=flow("image.floor_1");t.type=TILE_VACUUM;normalizeFlowEntities(t);assert(t.flow_entities=="image.floor_1");
@@ -141,7 +144,7 @@ int main(){
  assert(writeFlowEntitiesSd(7,0,""));
 
  // A tile of another type in the slot ignores a stale file.
- grid=TileGridConfig{};grid.tiles[1].type=TILE_SENSOR;applyFlowEntitiesFromSd(3,grid);assert(grid.tiles[1].flow_entities.empty());
+ grid=TileGridConfig{};grid.tiles[1].type=TILE_WEATHER;applyFlowEntitiesFromSd(3,grid);assert(grid.tiles[1].flow_entities.empty());
 
  // Clearing removes the file; nothing comes back after a reboot.
  assert(writeFlowEntitiesSd(3,1,""));reboot();String record;assert(!readFlowEntitiesSd(3,1,record));

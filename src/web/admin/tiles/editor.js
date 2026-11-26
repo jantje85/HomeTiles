@@ -376,6 +376,10 @@
     bindLive(document.getElementById(prefix + '_sensor_tap_target'), 'change', 'sensorTapTarget', () => {
       updateDraft(tab); scheduleAutoSave(tab);
     });
+    // The popup's forecast entity (sensor_forecast.h): no preview change.
+    bindLive(document.getElementById(prefix + '_sensor_forecast_entity'), 'change', 'sensorForecastEntity', () => {
+      updateDraft(tab); scheduleAutoSave(tab);
+    });
     bindLive(displayModeSelect, 'change', 'sensorDisplayMode', () => { syncGaugeUi(tab); updateTilePreview(tab); updateDraft(tab); scheduleAutoSave(tab); });
     // The Sensor menu's choices set the display mode (admin-editor.js).
     for (const field of ['sensor_layout', 'sensor_form', 'sensor_orientation', 'sensor_ring', 'sensor_place']) {

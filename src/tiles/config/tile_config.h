@@ -401,9 +401,10 @@ static inline void applyWeatherSensorsRecord(Tile& tile, const String& record) {
 static constexpr size_t kFlowEntityLinesMax = 12;
 
 // The types that keep Tile::flow_entities. A Camera tile's record is its list
-// of entries (types/camera/camera_entries.h).
+// of entries (types/camera/camera_entries.h); a Sensor's is its forecast
+// entity (ui/popups/sensor/sensor_forecast.h).
 static constexpr bool tileKeepsFlowEntities(int type) {
-  return type == TILE_POWER_FLOW || type == TILE_VACUUM || type == TILE_CAMERA;
+  return type == TILE_POWER_FLOW || type == TILE_VACUUM || type == TILE_CAMERA || type == TILE_SENSOR;
 }
 
 static inline void normalizeFlowEntities(Tile& tile) {
@@ -413,6 +414,13 @@ static inline void normalizeFlowEntities(Tile& tile) {
   }
   if (tile.type == TILE_CAMERA) {
     tile.flow_entities = camera_entries::normalize(tile.flow_entities.c_str()).c_str();
+    return;
+  }
+  if (tile.type == TILE_SENSOR) {
+    // Its forecast entity: the first line, any domain.
+    String line;
+    for (const char* c = tile.flow_entities.c_str(); *c && *c != '\n'; ++c) line += *c;
+    tile.flow_entities = normalizeWeatherSensorEntity(line);
     return;
   }
   if (tile.type == TILE_VACUUM) {

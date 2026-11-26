@@ -157,6 +157,15 @@ void append_sensor_fields_html(String& html, const String& tab_id) {
                 <p class="hint">)html";
   appendHtmlEscaped(html, tr.sensor_tap_opens_hint);
   html += R"html(</p>
+)html";
+  // The popup's forecast (sensor_forecast.h): an entity whose state holds
+  // the coming values; empty shows the history only.
+  appendEntityPickerField(html, tab_id, "sensor_forecast_entity", tr.sensor_forecast_entity, "sensors",
+                          tr.sensor_forecast_none);
+  html += R"html(
+                <p class="hint">)html";
+  appendHtmlEscaped(html, tr.sensor_forecast_entity_hint);
+  html += R"html(</p>
             </div>
 )html";
 }

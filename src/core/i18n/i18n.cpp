@@ -744,6 +744,9 @@ static const Strings kStringsDe = {
     "Eigenes Popup",
     "Öffnet statt des eigenen Popups das einer anderen Kachel; beim Schließen geht es zurück zu dieser Seite.",
     "Stündlich",
+    "Prognose-Entität",
+    "Keine Prognose",
+    "Optional: eine Entität, deren Zustand die kommenden Werte enthält, als Start|Minuten|Werte (Werte × 1000), zum Beispiel 1795707000|15|554,559. Die Grafiken 24H und 6H zeigen dann die halbe Spanne gemessen und die andere Hälfte als Prognose, gepunktet.",
 };
 
 static const Strings kStringsEn = {
@@ -1483,6 +1486,9 @@ static const Strings kStringsEn = {
     "Own popup",
     "Opens another tile's popup instead of this tile's own; closing it returns to this page.",
     "By hour",
+    "Forecast entity",
+    "No forecast",
+    "Optional: an entity whose state holds the coming values as start|minutes|values (values × 1000), for example 1795707000|15|554,559. The 24H and 6H graphs then show half their span measured and the next half forecast, dotted.",
 };
 
 static const Strings kStringsFr = {
@@ -2222,6 +2228,9 @@ static const Strings kStringsFr = {
     "Popup propre",
     "Ouvre le popup d'une autre tuile au lieu du sien\u00A0; à la fermeture, retour à cette page.",
     "Par heure",
+    "Entité de prévision",
+    "Aucune prévision",
+    "Facultatif : une entité dont l'état contient les valeurs à venir sous la forme début|minutes|valeurs (valeurs × 1000), par exemple 1795707000|15|554,559. Les graphiques 24H et 6H montrent alors la moitié de leur durée mesurée et l'autre moitié prévue, en pointillés.",
 };
 
 static const LocaleProfile kLocaleDe = {
@@ -3379,6 +3388,9 @@ static const Strings kStringsPl = {
     "Własny popup",
     "Otwiera popup innego kafelka zamiast własnego; zamknięcie wraca na tę stronę.",
     "Godzinowo",
+    "Encja prognozy",
+    "Brak prognozy",
+    "Opcjonalnie: encja, której stan zawiera nadchodzące wartości jako start|minuty|wartości (wartości × 1000), na przykład 1795707000|15|554,559. Wykresy 24H i 6H pokazują wtedy połowę zakresu zmierzoną, a drugą połowę jako prognozę, kropkami.",
 };
 
 static const Strings kStringsCs = {
@@ -4088,6 +4100,9 @@ static const Strings kStringsCs = {
     "Vlastní vyskakovací okno",
     "Otevře vyskakovací okno jiné dlaždice místo vlastního; po zavření se vrátí na tuto stránku.",
     "Po hodinách",
+    "Entita předpovědi",
+    "Bez předpovědi",
+    "Volitelné: entita, jejíž stav obsahuje nadcházející hodnoty jako začátek|minuty|hodnoty (hodnoty × 1000), například 1795707000|15|554,559. Grafy 24H a 6H pak ukazují polovinu rozsahu naměřenou a druhou polovinu jako předpověď, tečkovaně.",
 };
 
 static const Strings kStringsEs = {
@@ -4797,6 +4812,9 @@ static const Strings kStringsEs = {
     "Ventana emergente propia",
     "Abre la ventana emergente de otro mosaico en lugar de la propia; al cerrarla vuelve a esta página.",
     "Por horas",
+    "Entidad de previsión",
+    "Sin previsión",
+    "Opcional: una entidad cuyo estado contiene los valores próximos como inicio|minutos|valores (valores × 1000), por ejemplo 1795707000|15|554,559. Los gráficos 24H y 6H muestran entonces la mitad de su rango medida y la otra mitad prevista, punteada.",
 };
 
 static const Strings kStringsSk = {
@@ -5506,6 +5524,9 @@ static const Strings kStringsSk = {
     "Vlastné vyskakovacie okno",
     "Otvorí vyskakovacie okno inej dlaždice namiesto vlastného; po zatvorení sa vráti na túto stránku.",
     "Po hodinách",
+    "Entita predpovede",
+    "Bez predpovede",
+    "Voliteľné: entita, ktorej stav obsahuje nadchádzajúce hodnoty ako začiatok|minúty|hodnoty (hodnoty × 1000), napríklad 1795707000|15|554,559. Grafy 24H a 6H potom ukazujú polovicu rozsahu nameranú a druhú polovicu ako predpoveď, bodkovane.",
 };
 
 static const Strings kStringsRu = {
@@ -6244,6 +6265,9 @@ static const Strings kStringsRu = {
     "Своё всплывающее окно",
     "Открывает всплывающее окно другой плитки вместо своего; после закрытия возвращает на эту страницу.",
     "По часам",
+    "Сущность прогноза",
+    "Без прогноза",
+    "Необязательно: сущность, состояние которой содержит будущие значения в виде начало|минуты|значения (значения × 1000), например 1795707000|15|554,559. Графики 24H и 6H тогда показывают половину диапазона измеренной, а вторую половину — прогнозом, пунктиром.",
 };
 
 static const LocaleProfile kLocalePl = {

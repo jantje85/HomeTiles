@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <initializer_list>
 
+#include "src/ui/shared/area_graph_dots.h"
+
 // The pictures of a Sensor graph (an lv_chart with one line series, mockups
 // build/design-mockups/sensor-graph-2 and -3, issue #131): the area under
 // the line (in the circle's color; the popup's fades out in the graph's
@@ -22,13 +24,7 @@
 // per segment about 150 ms (b558).
 namespace area_graph {
 
-// A point of the line in the chart's coordinates (lv_chart's own
-// positions); a gap (LV_CHART_POINT_NONE) has y == kGap.
-struct Point {
-  int16_t x;
-  int16_t y;
-};
-inline constexpr int16_t kGap = INT16_MIN;
+// Point and kGap: area_graph_dots.h.
 
 // The series' points relative to the chart's top left corner (padding
 // included), up to `capacity`; the count, 0 without two points in a row.
@@ -303,6 +299,31 @@ inline void draw_line(uint16_t* pixels, uint32_t stride_px, int32_t width, int32
     uint16_t& pixel = pixels[y * stride_px + x];
     pixel = coverage >= 255 ? solid : blend565(pixel, color, coverage);
   });
+}
+
+// The line dotted: anti-aliased round dots `radius_px` in radius every
+// `spacing_px` along the points (dot_centres), into an RGB565 picture.
+inline void draw_dots(uint16_t* pixels, uint32_t stride_px, int32_t width, int32_t height, const Point* points,
+                      int32_t count, float radius_px, float spacing_px, uint32_t color) {
+  constexpr int kMaxDots = 512;
+  float xs[kMaxDots], ys[kMaxDots];
+  const int dots = dot_centres(points, count, spacing_px, xs, ys, kMaxDots);
+  const uint16_t solid = rgb565(color);
+  for (int i = 0; i < dots; ++i) {
+    const int32_t x1 = std::max<int32_t>(0, static_cast<int32_t>(std::floor(xs[i] - radius_px - 1.0f)));
+    const int32_t x2 = std::min<int32_t>(width - 1, static_cast<int32_t>(std::ceil(xs[i] + radius_px + 1.0f)));
+    const int32_t y1 = std::max<int32_t>(0, static_cast<int32_t>(std::floor(ys[i] - radius_px - 1.0f)));
+    const int32_t y2 = std::min<int32_t>(height - 1, static_cast<int32_t>(std::ceil(ys[i] + radius_px + 1.0f)));
+    for (int32_t y = y1; y <= y2; ++y) {
+      for (int32_t x = x1; x <= x2; ++x) {
+        const float dx = x + 0.5f - xs[i], dy = y + 0.5f - ys[i];
+        const float cover = radius_px + 0.5f - std::sqrt(dx * dx + dy * dy);
+        if (cover <= 0.0f) continue;
+        uint16_t& pixel = pixels[y * stride_px + x];
+        pixel = cover >= 1.0f ? solid : blend565(pixel, color, static_cast<uint32_t>(cover * 255.0f));
+      }
+    }
+  }
 }
 
 // The line as an A8 mask (cleared first), drawn recolored in the icon's

@@ -512,6 +512,9 @@ void WebAdminServer::handleGetTiles() {
     if (tile.type == TILE_SENSOR) {
       out += ",\"tap_target\":\"";
       appendJsonEscaped(out, tile.key_macro);
+      // The popup's forecast entity (sensor_forecast.h), in flow_entities.
+      out += "\",\"sensor_forecast_entity\":\"";
+      appendJsonEscaped(out, tile.flow_entities);
       out += "\"";
     }
     if (tile.type == TILE_WEATHER) {

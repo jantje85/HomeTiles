@@ -7,6 +7,10 @@
 void apply_sensor_fields_from_request(WebServer& server, Tile& tile) {
   tile.sensor_entity = server.hasArg("sensor_entity") ? server.arg("sensor_entity") : "";
   tile.sensor_unit = server.hasArg("sensor_unit") ? server.arg("sensor_unit") : "";
+  // The popup's forecast (sensor_forecast.h), kept in Tile::flow_entities;
+  // normalizeFlowEntities keeps one entity id.
+  tile.flow_entities = server.hasArg("sensor_forecast_entity") ? server.arg("sensor_forecast_entity") : "";
+  tile.flow_entities.trim();
 
   uint8_t decimals = 0xFF;
   if (server.hasArg("sensor_decimals")) {

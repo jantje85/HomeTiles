@@ -7,6 +7,8 @@
 #include "src/ui/popups/camera/camera_popup.h"
 #include "src/ui/navigation/view_navigation.h"
 #include "src/ui/popups/sensor/sensor_popup.h"
+#include "src/ui/popups/sensor/sensor_forecast.h"
+#include "src/tiles/runtime/tile_icon_source.h"
 #include "src/ui/popups/light/light_popup.h"
 #include "src/ui/popups/climate/climate_popup.h"
 #include "src/ui/popups/weather/weather_popup.h"
@@ -76,6 +78,10 @@ constexpr int kChartLineWidth = popup_layout::scale(4);
 // 24H and 6H labels, between the days of 7D (its labels in the middle of
 // their day, as before sensor-graph-2).
 constexpr int kChartLinePad = (kChartLineWidth + 1) / 2;
+// The forecast's dots (sensor_forecast.h): about the line's width, a gap of
+// a bit more between them.
+constexpr float kForecastDotRadius = kChartLineWidth * 0.5f;
+constexpr float kForecastDotSpacing = kChartLineWidth * 2.25f;
 constexpr int kGraphInset = popup_layout::kHeaderIconX;
 constexpr int kGridLineWidth = 1;
 constexpr lv_opa_t kGridLineOpa = 20;  // 8 %
@@ -308,6 +314,10 @@ struct SensorPopupContext {
   int32_t chart_scale = 1;
   uint64_t chart_range_start = 0;
   uint64_t chart_range_end = 0;
+  // The tile's forecast entity (sensor_forecast.h) and, while the graph shows
+  // a forecast, the index of now: the line is solid up to it, dotted after.
+  String forecast_entity;
+  int32_t forecast_now = -1;
   // The graph's picture (graph_picture: area, dashed lines and line) in
   // RGB565 in PSRAM, computed again only when the line, the colors or the
   // size change (area_graph::picture_key); the line's points and its top
@@ -713,6 +723,7 @@ static void apply_init_to_context(SensorPopupContext* ctx, const SensorPopupInit
   ctx->editable_available = editable_value.available;
   ctx->editable_history_id = "";
   ctx->editable_requested_range = SensorHistoryRange::Day24;
+  ctx->forecast_entity = init.editable ? String() : init.forecast_entity;
   if (init.editable) {
     show_header_value(ctx, editable_display_number(editable_value), editable_display_unit(editable_value));
     apply_editable_icon_color(ctx, editable_value);
@@ -896,22 +907,15 @@ static time_t next_local_boundary_after(time_t ts, int step) {
   return mktime(&timeinfo);
 }
 
-// Hour labels at every `step` full hours of the last `hours` hours: 24H
-// every 6 hours, 6H every 2 hours.
-static int calc_hours_axis(uint16_t hours, int step, String out_labels[], float out_frac[], int max_markers) {
-  struct tm now_tm;
-  if (!get_valid_local_time(now_tm)) return 0;
-
-  time_t now_local = mktime(&now_tm);
-  if (now_local <= 0) return 0;
-
-  const time_t range_start = now_local - static_cast<time_t>(hours) * 60 * 60;
-  const float span = static_cast<float>(now_local - range_start);
+// Hour labels at every `step` full hours from range_start to range_end.
+static int calc_span_hours_axis(time_t range_start, time_t range_end, int step, String out_labels[],
+                                float out_frac[], int max_markers) {
+  const float span = static_cast<float>(range_end - range_start);
   if (span <= 0.0f) return 0;
 
   int count = 0;
   time_t boundary = next_local_boundary_after(range_start, step);
-  while (boundary < now_local && count < max_markers) {
+  while (boundary < range_end && count < max_markers) {
     struct tm boundary_tm;
 #ifdef _WIN32
     localtime_s(&boundary_tm, &boundary);
@@ -925,6 +929,17 @@ static int calc_hours_axis(uint16_t hours, int step, String out_labels[], float 
   }
 
   return count;
+}
+
+// Hour labels at every `step` full hours of the last `hours` hours: 24H
+// every 6 hours, 6H every 2 hours.
+static int calc_hours_axis(uint16_t hours, int step, String out_labels[], float out_frac[], int max_markers) {
+  struct tm now_tm;
+  if (!get_valid_local_time(now_tm)) return 0;
+  const time_t now_local = mktime(&now_tm);
+  if (now_local <= 0) return 0;
+  return calc_span_hours_axis(now_local - static_cast<time_t>(hours) * 60 * 60, now_local, step, out_labels,
+                              out_frac, max_markers);
 }
 
 static int calc_day7_label_axis(String out_labels[], float out_frac[], int max_markers) {
@@ -1044,6 +1059,13 @@ static int calc_day30_axis(String out_labels[], float out_frac[], int max_marker
 // Calculate time axis marker positions and labels.
 static int calc_time_axis(const SensorPopupContext* ctx, String out_labels[], float out_frac[], int max_markers) {
   if (!ctx || max_markers < 1) return 0;
+
+  // With a forecast the range runs from half the span ago to half ahead.
+  if (ctx->forecast_now >= 0 && ctx->chart_range_end > ctx->chart_range_start) {
+    return calc_span_hours_axis(static_cast<time_t>(ctx->chart_range_start), static_cast<time_t>(ctx->chart_range_end),
+                                ctx->history_range == SensorHistoryRange::Hours6 ? 2 : 6, out_labels, out_frac,
+                                max_markers);
+  }
 
   if (ctx->history_range == SensorHistoryRange::Day7) {
     return calc_day7_label_axis(out_labels, out_frac, max_markers);
@@ -1208,6 +1230,7 @@ static void clear_chart(SensorPopupContext* ctx, uint16_t points) {
   ctx->point_count = points;
   ctx->history_values_count = 0;
   ctx->readout_point = -1;
+  ctx->forecast_now = -1;
   // A kept readout leaves with its data; the next history shows it again.
   if (ctx->readout_kind == kReadoutChart) clear_sensor_readout(ctx);
   lv_chart_set_point_count(ctx->chart, points);
@@ -2442,6 +2465,8 @@ static bool sensor_readout_is_latest(const SensorPopupContext* ctx) {
            ctx->readout_to >= ctx->binary_range_end;
   }
   if (ctx->readout_kind != kReadoutChart || !ctx->chart || !ctx->series) return false;
+  // With a forecast the newest measured point is now, not the graph's end.
+  if (ctx->forecast_now >= 0) return ctx->readout_point == ctx->forecast_now;
   const uint32_t count = lv_chart_get_point_count(ctx->chart);
   const int32_t* values = count ? lv_chart_get_series_y_array(ctx->chart, ctx->series) : nullptr;
   if (!values) return false;
@@ -2478,8 +2503,16 @@ static void refresh_sensor_readout(SensorPopupContext* ctx) {
   lv_obj_update_layout(graph);
   lv_area_t area;
   lv_obj_get_coords(graph, &area);
-  const lv_point_t point = {ctx->readout_latest ? area.x2 : area.x1 + ctx->readout_pin_x,
-                            area.y1};
+  lv_point_t point = {ctx->readout_latest ? area.x2 : area.x1 + ctx->readout_pin_x, area.y1};
+  // With a forecast the newest reading is now, in the graph's middle.
+  if (ctx->readout_latest && ctx->forecast_now >= 0 && !ctx->state_history_mode && ctx->chart && ctx->series &&
+      static_cast<uint32_t>(ctx->forecast_now) < lv_chart_get_point_count(ctx->chart)) {
+    lv_area_t chart_area;
+    lv_obj_get_coords(ctx->chart, &chart_area);
+    lv_point_t position;
+    lv_chart_get_point_pos_by_id(ctx->chart, ctx->series, static_cast<uint32_t>(ctx->forecast_now), &position);
+    point.x = chart_area.x1 + position.x;
+  }
   ctx->readout_point = -1;
   ctx->readout_from = ctx->readout_to = 0;
   apply_sensor_readout(ctx, graph, point);
@@ -3245,6 +3278,22 @@ static bool accept_editable_history_range(SensorPopupContext* ctx, DynamicJsonDo
   return true;
 }
 
+// The ranges that show a forecast: the forecast covers about 12 h, half of
+// 24H; 7D and 30D would be mostly empty, 1H is for the last minutes.
+static bool forecast_range(SensorHistoryRange range) {
+  return range == SensorHistoryRange::Day24 || range == SensorHistoryRange::Hours6;
+}
+
+// The forecast entity's cached state as a series (sensor_forecast.h); false
+// without one. Quotes around the text are dropped.
+static bool cached_forecast(const SensorPopupContext* ctx, sensor_forecast::Series& out) {
+  String text;
+  if (!ctx->forecast_entity.length() || !tile_icon_source::cached_payload(ctx->forecast_entity, text)) return false;
+  text.trim();
+  if (text.length() >= 2 && text[0] == '"' && text[text.length() - 1] == '"') text = text.substring(1, text.length() - 1);
+  return sensor_forecast::parse(text.c_str(), out);
+}
+
 static void apply_history_payload(SensorPopupContext* ctx, const char* payload) {
   if (!ctx || !payload || !*payload) return;
 
@@ -3367,6 +3416,30 @@ static void apply_history_payload(SensorPopupContext* ctx, const char* payload) 
     }
   }
 
+  // A forecast (the tile's forecast entity): the newest half of the history
+  // and the coming half from the forecast, NAN where it ends (a gap, never the
+  // last value carried on). The range moves with it.
+  uint64_t range_start = extract_epoch(doc["range_start"]);
+  uint64_t range_end = extract_epoch(doc["range_end"]);
+  ctx->forecast_now = -1;
+  if (!ctx->editable && forecast_range(ctx->history_range)) {
+    static sensor_forecast::Series forecast;
+    if (cached_forecast(ctx, forecast)) {
+      const int64_t now = range_end ? static_cast<int64_t>(range_end) : static_cast<int64_t>(time(nullptr));
+      std::vector<float> composed(count, NAN);
+      int64_t composed_start = 0, composed_end = 0;
+      const int index = sensor_forecast::compose(plot_values.data(), static_cast<int>(count), now,
+                                                 static_cast<int32_t>(payload_period_minutes) * 60, forecast,
+                                                 composed.data(), composed_start, composed_end);
+      if (index >= 0) {
+        plot_values.swap(composed);
+        range_start = static_cast<uint64_t>(composed_start);
+        range_end = static_cast<uint64_t>(composed_end);
+        ctx->forecast_now = index;
+      }
+    }
+  }
+
   bool has_range = false;
   float min_v = 0.0f;
   float max_v = 0.0f;
@@ -3400,8 +3473,7 @@ static void apply_history_payload(SensorPopupContext* ctx, const char* payload) 
     }
   }
 
-  keep_chart_history(ctx, plot_values, scale, extract_epoch(doc["range_start"]),
-                     extract_epoch(doc["range_end"]), payload_hours);
+  keep_chart_history(ctx, plot_values, scale, range_start, range_end, payload_hours);
   ctx->point_count = points;
   lv_chart_set_point_count(ctx->chart, points);
   int32_t* chart_values = lv_chart_get_series_y_array(ctx->chart, ctx->series);
@@ -3733,7 +3805,7 @@ static const lv_image_dsc_t* graph_picture(SensorPopupContext* ctx, int32_t widt
       ctx->area_points, points,
       {static_cast<uint32_t>(width), static_cast<uint32_t>(height), static_cast<uint32_t>(fade_top),
        static_cast<uint32_t>(fade_bottom), lines ? 1u : 0u, static_cast<uint32_t>(zero), times, color, area, card,
-       grid});
+       grid, static_cast<uint32_t>(ctx->forecast_now + 1)});
   if (ctx->area_pixels && key == ctx->area_key) return &ctx->area_image;
   const uint32_t stride = lv_draw_buf_width_to_stride(width, LV_COLOR_FORMAT_RGB565);
   const size_t bytes = static_cast<size_t>(stride) * static_cast<size_t>(height);
@@ -3767,8 +3839,20 @@ static const lv_image_dsc_t* graph_picture(SensorPopupContext* ctx, int32_t widt
                            time_x[i] - kGridHalf + kGridLineWidth - 1, fade_bottom, grid, kGridLineOpa);
   }
   const uint32_t grid_us = micros();
-  area_graph::draw_line(ctx->area_pixels, stride_px, width, height, ctx->area_points, points,
-                        static_cast<float>(kChartLineWidth), color);
+  // A forecast: the line solid up to now, dotted after it (as the Weather
+  // popup's hours).
+  const int32_t now_index = ctx->forecast_now >= 0 && ctx->forecast_now < points - 1 ? ctx->forecast_now : -1;
+  if (now_index >= 0) {
+    if (now_index > 0) {
+      area_graph::draw_line(ctx->area_pixels, stride_px, width, height, ctx->area_points, now_index + 1,
+                            static_cast<float>(kChartLineWidth), color);
+    }
+    area_graph::draw_dots(ctx->area_pixels, stride_px, width, height, ctx->area_points + now_index,
+                          points - now_index, kForecastDotRadius, kForecastDotSpacing, color);
+  } else {
+    area_graph::draw_line(ctx->area_pixels, stride_px, width, height, ctx->area_points, points,
+                          static_cast<float>(kChartLineWidth), color);
+  }
   const uint32_t line_us = micros();
   ctx->area_image.header.magic = LV_IMAGE_HEADER_MAGIC;
   ctx->area_image.header.cf = LV_COLOR_FORMAT_RGB565;

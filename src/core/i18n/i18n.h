@@ -921,6 +921,11 @@ struct Strings {
   const char* sensor_tap_opens_hint;
   // A Weather tile's popup opened on today's hours ("hours:<id>").
   const char* weather_view_by_hour;
+  // Sensor tile: the popup's forecast entity (Tile::flow_entities,
+  // ui/popups/sensor/sensor_forecast.h), its empty choice and its hint.
+  const char* sensor_forecast_entity;
+  const char* sensor_forecast_none;
+  const char* sensor_forecast_entity_hint;
 };
 
 // Locale-specific display rules and short runtime strings shared by

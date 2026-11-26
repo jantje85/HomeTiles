@@ -229,6 +229,8 @@ struct SensorEventData {
   uint16_t view_id = 0;
   // A missing target is logged once per built tile.
   bool tap_target_logged = false;
+  // The popup's forecast entity (Tile::flow_entities, sensor_forecast.h).
+  String forecast_entity;
 };
 
 static bool is_disabled_token(const String& value);
@@ -298,6 +300,7 @@ static void sensor_popup_click_cb(lv_event_t* e) {
   init.state_history_mode = popup_state_history(data->entity_id, init.value, init.unit);
   init.editable = data->editable;
   init.icon_colors = data->icon_colors;
+  init.forecast_entity = data->forecast_entity;
   if (init.editable) {
     const EditableValue value = parse_editable_value(haBridgeConfig.findEditableValue(data->entity_id));
     init.value = value.state; init.unit = value.unit;
@@ -687,6 +690,7 @@ lv_obj_set_style_bg_grad_dir(card, LV_GRAD_DIR_NONE, LV_PART_MAIN | LV_STATE_PRE
       data->tap_target = tile.key_macro;
       data->view_id = tile.view_id;
     }
+    if (tile.type == TILE_SENSOR) data->forecast_entity = tile.flow_entities;
 
     const lv_event_code_t popup_event =
         (getTilePopupOpenMode(tile) == TILE_POPUP_OPEN_SHORT_PRESS)

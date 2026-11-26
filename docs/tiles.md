@@ -75,6 +75,8 @@ A local [DS18B20 input](hardware-io.md) can also supply the value without Home A
 
 **Tap opens:** instead of its own popup, the tile can open another tile's popup: any tile with a popup in any folder, a Camera tile in full screen, or a Weather tile's popup on today's hours (**By hour**). The list uses the names of the [View select](bridge.md#control-the-displayed-view). The display goes to that tile's folder and opens its popup; when you close it, the display returns to the page you tapped on. If the chosen tile no longer exists, the tile opens its own popup. Tiles on the screensaver always open their own popup.
 
+**Forecast entity:** optional. An entity whose state holds the coming values as `<epoch>|<minutes>|<value×1000>,…`, for example `1795707000|15|554,559,567`: from 16:30, every 15 minutes, 0.554, 0.559 and 0.567. A Home Assistant template can build it from a price forecast; a state holds at most 255 characters. The **24H** and **6H** graphs then show the last half of their span measured and the next half from the forecast as a dotted line, and the value above the graph rests on now. The other ranges show the history only.
+
 ### Binary Sensor
 
 Shows a `binary_sensor.*` entity with the matching state and icon, such as Open/Closed or Motion/Clear. Unknown and unavailable states are shown separately.

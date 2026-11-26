@@ -28,6 +28,9 @@ struct SensorPopupInit {
   bool forced_icon = false;
   uint32_t forced_icon_color = 0xFFFFFF;
   uint32_t forced_icon_glyph = 0;
+  // An entity whose state holds the coming values (sensor_forecast.h): the
+  // 24H and 6H graphs show half measured, half forecast. Empty: history only.
+  String forecast_entity;
 };
 
 // Ordinary HA sensors with textual states use the same discrete history view

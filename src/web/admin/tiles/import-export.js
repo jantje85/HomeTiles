@@ -980,6 +980,8 @@
       // "Tap opens" (tile_tap_target.h): older exports open the own popup.
       // The IDs are this panel's; a target the panel lacks opens the own popup.
       if (typeof tile.tap_target === 'string') fd.append('tap_target', tile.tap_target);
+      // The popup's forecast entity (sensor_forecast.h); older exports have none.
+      fd.append('sensor_forecast_entity', typeof tile.sensor_forecast_entity === 'string' ? tile.sensor_forecast_entity : '');
     } else if (safeType >= 21 && safeType <= 23) {
       const kind = ['number', 'select', 'datetime'][safeType - 21];
       fd.append(kind + '_entity', tile.sensor_entity || tile[kind + '_entity'] || '');

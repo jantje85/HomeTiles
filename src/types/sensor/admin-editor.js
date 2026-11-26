@@ -222,6 +222,9 @@
     const prefix = tab;
     const entityEl = document.getElementById(prefix + '_sensor_entity');
     if (entityEl) entityEl.value = data.sensor_entity || '';
+    // The popup's forecast entity (sensor_forecast.h), an entity picker.
+    const forecastEl = document.getElementById(prefix + '_sensor_forecast_entity');
+    if (forecastEl) forecastEl.value = String(data.sensor_forecast_entity || '');
     const unitEl = document.getElementById(prefix + '_sensor_unit');
     if (unitEl) unitEl.value = data.sensor_unit || '';
     const decEl = document.getElementById(prefix + '_sensor_decimals');
@@ -262,6 +265,7 @@
     formData.append('sensor_value_font', document.getElementById(prefix + '_sensor_value_font')?.value || '0');
     formData.append('popup_open_mode', document.getElementById(prefix + '_sensor_popup_open_mode')?.value || '1');
     formData.append('tap_target', document.getElementById(prefix + '_sensor_tap_target')?.value || '');
+    formData.append('sensor_forecast_entity', document.getElementById(prefix + '_sensor_forecast_entity')?.value || '');
     formData.append('sensor_display_mode', document.getElementById(prefix + '_sensor_display_mode')?.value || '0');
     formData.append('sensor_gauge_min', document.getElementById(prefix + '_sensor_gauge_min')?.value || '');
     formData.append('sensor_gauge_max', document.getElementById(prefix + '_sensor_gauge_max')?.value || '');
@@ -287,6 +291,8 @@
     if (popupModeEl) popupModeEl.value = '1';
     const tapTargetEl = document.getElementById(prefix + '_sensor_tap_target');
     if (tapTargetEl) tapTargetEl.value = '';
+    const forecastEl = document.getElementById(prefix + '_sensor_forecast_entity');
+    if (forecastEl) forecastEl.value = '';
     const displayModeEl = document.getElementById(prefix + '_sensor_display_mode');
     if (displayModeEl) displayModeEl.value = '0';
     setSensorLayoutChoices(tab, 0, false);
