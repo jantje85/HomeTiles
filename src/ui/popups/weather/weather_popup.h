@@ -37,4 +37,7 @@ void queue_weather_popup_payload(const char* entity_id, const char* payload);
 // A sensor state changed: a visible popup showing that sensor refreshes its
 // header from the cached weather payload in process_weather_popup_queue().
 void queue_weather_popup_sensor_refresh(const char* entity_id);
+// A numeric history answer: the popup's temperature sensor fills today's
+// hours before now in the day view (weather_past_hours.h).
+void queue_weather_popup_history(const char* payload, size_t len);
 void process_weather_popup_queue();

@@ -33,6 +33,9 @@
 #include "src/types/clock/clock_format.h"
 #include "src/ui/popups/popup_first_frame.h"
 #include "src/ui/popups/popup_body.h"
+#include "src/ui/popups/weather/weather_past_hours.h"
+#include <ArduinoJson.h>
+#include <vector>
 #include <math.h>
 #include <stdlib.h>
 #include <time.h>
@@ -281,6 +284,11 @@ struct WeatherPopupContext {
   // The opening tile's temperature/humidity sensors (weather_sensors.h).
   String temperature_sensor;
   String humidity_sensor;
+  // Today's hours before now, measured by temperature_sensor
+  // (weather_past_hours.h), for the local date past_date.
+  float past_temp[weather_past_hours::kHours] = {};
+  bool past_has[weather_past_hours::kHours] = {};
+  String past_date;
   String current_icon;
   lv_obj_t* overlay = nullptr;
   lv_obj_t* card = nullptr;
@@ -347,6 +355,12 @@ struct WeatherPopupContext {
   lv_obj_t* detail_precip_bars[kDetailChartPointCount] = {};
   lv_obj_t* detail_temp_chart = nullptr;
   lv_chart_series_t* detail_temp_series = nullptr;
+  // The measured hours as a solid line on top (detail_past_chart, up to the
+  // point detail_solid_until); the rest of detail_temp_series is dotted
+  // (draw_forecast_dots). -1: the whole day dotted.
+  lv_obj_t* detail_past_chart = nullptr;
+  lv_chart_series_t* detail_past_series = nullptr;
+  int detail_solid_until = -1;
   lv_obj_t* detail_precip_chart = nullptr;
   lv_chart_series_t* detail_precip_series = nullptr;
   int detail_temp_min = 0;
@@ -686,6 +700,52 @@ static lv_coord_t map_detail_chart_x(const WeatherPopupContext* ctx, int point_i
   lv_point_t point;
   lv_chart_get_point_pos_by_id(ctx->detail_temp_chart, ctx->detail_temp_series, clamped_point, &point);
   return lv_obj_get_x(ctx->detail_temp_chart) + point.x;
+}
+
+// The forecast part of the day chart as a dotted line (user 2026-11-26:
+// measured solid, forecast dotted). LVGL's software renderer dashes only
+// horizontal and vertical lines, so the dots are drawn here along the
+// segments after the measured hours, a dot every kForecastDotSpacing pixels.
+static void draw_forecast_dots(lv_event_t* e) {
+  auto* ctx = static_cast<WeatherPopupContext*>(lv_event_get_user_data(e));
+  lv_layer_t* layer = lv_event_get_layer(e);
+  if (!ctx || !layer || !ctx->detail_temp_chart || !ctx->detail_temp_series) return;
+  lv_obj_t* chart = ctx->detail_temp_chart;
+  const int32_t* y = lv_chart_get_series_y_array(chart, ctx->detail_temp_series);
+  if (!y) return;
+  constexpr float kForecastDotSpacing = 9.0f;
+  constexpr int32_t kForecastDotRadius = 2;
+  lv_area_t coords;
+  lv_obj_get_coords(chart, &coords);
+  lv_draw_rect_dsc_t dot;
+  lv_draw_rect_dsc_init(&dot);
+  dot.bg_color = lv_obj_get_style_line_color(chart, LV_PART_ITEMS);
+  dot.bg_opa = LV_OPA_COVER;
+  dot.radius = LV_RADIUS_CIRCLE;
+  float carry = 0.0f;  // distance along the line to the next dot
+  for (int i = ctx->detail_solid_until < 0 ? 0 : ctx->detail_solid_until; i < kDetailChartPointCount - 1; ++i) {
+    if (y[i] == LV_CHART_POINT_NONE || y[i + 1] == LV_CHART_POINT_NONE) {
+      carry = 0.0f;
+      continue;
+    }
+    lv_point_t a;
+    lv_point_t b;
+    lv_chart_get_point_pos_by_id(chart, ctx->detail_temp_series, i, &a);
+    lv_chart_get_point_pos_by_id(chart, ctx->detail_temp_series, i + 1, &b);
+    const float dx = static_cast<float>(b.x - a.x);
+    const float dy = static_cast<float>(b.y - a.y);
+    const float len = sqrtf(dx * dx + dy * dy);
+    if (len <= 0.0f) continue;
+    float d = carry;
+    for (; d <= len; d += kForecastDotSpacing) {
+      const int32_t cx = coords.x1 + a.x + static_cast<int32_t>(lroundf(dx * d / len));
+      const int32_t cy = coords.y1 + a.y + static_cast<int32_t>(lroundf(dy * d / len));
+      const lv_area_t area = {cx - kForecastDotRadius, cy - kForecastDotRadius,
+                              cx + kForecastDotRadius, cy + kForecastDotRadius};
+      lv_draw_rect(layer, &dot, &area);
+    }
+    carry = d - len;
+  }
 }
 
 static lv_coord_t map_detail_chart_xf(const WeatherPopupContext* ctx, float point_pos) {
@@ -1619,6 +1679,11 @@ static void clear_detail_view(WeatherPopupContext* ctx) {
     lv_chart_set_range(ctx->detail_temp_chart, LV_CHART_AXIS_PRIMARY_Y, 0, 100);
     lv_chart_refresh(ctx->detail_temp_chart);
   }
+  if (ctx->detail_past_chart && ctx->detail_past_series) {
+    lv_chart_set_all_value(ctx->detail_past_chart, ctx->detail_past_series, LV_CHART_POINT_NONE);
+    lv_chart_refresh(ctx->detail_past_chart);
+  }
+  ctx->detail_solid_until = -1;
 
   if (ctx->detail_precip_chart && ctx->detail_precip_series) {
     lv_chart_set_point_count(ctx->detail_precip_chart, kDetailChartPointCount);
@@ -1887,6 +1952,10 @@ static bool update_detail_view(WeatherPopupContext* ctx, int day_index) {
 
   lv_chart_set_point_count(ctx->detail_temp_chart, kDetailChartPointCount);
   lv_chart_set_all_value(ctx->detail_temp_chart, ctx->detail_temp_series, LV_CHART_POINT_NONE);
+  if (ctx->detail_past_chart && ctx->detail_past_series) {
+    lv_chart_set_all_value(ctx->detail_past_chart, ctx->detail_past_series, LV_CHART_POINT_NONE);
+  }
+  ctx->detail_solid_until = -1;
   lv_chart_set_point_count(ctx->detail_precip_chart, kDetailChartPointCount);
   lv_chart_set_all_value(ctx->detail_precip_chart, ctx->detail_precip_series, 0);
 
@@ -1898,7 +1967,10 @@ static bool update_detail_view(WeatherPopupContext* ctx, int day_index) {
     const bool is_next_day_midnight =
         next_date_local.length() && hour.date_local == next_date_local && hour.hour_local == 0;
     if (is_same_day) {
-      if (clip_today && hour.hour_local < now_hour) continue;
+      // Today's hours before now: the measured temperature below, not an
+      // older forecast.
+      const bool past_today = clip_today && hour.hour_local < now_hour;
+      if (past_today) continue;
     } else if (!is_next_day_midnight) {
       continue;
     }
@@ -1981,6 +2053,35 @@ static bool update_detail_view(WeatherPopupContext* ctx, int day_index) {
     }
   }
 
+  // Today's hours before now (user 2026-11-26: they stayed empty, since the
+  // forecast starts at the current hour): the temperature sensor's measured
+  // values, so the line runs through the whole day into the forecast.
+  if (clip_today && ctx->past_date == day.date_local) {
+    for (int h = 0; h < now_hour && h < kDetailDataHourCount; ++h) {
+      if (!ctx->past_has[h]) continue;
+      const int scaled = scale_forecast_temp(ctx->past_temp[h]);
+      lv_chart_set_value_by_id(ctx->detail_temp_chart, ctx->detail_temp_series, h, scaled);
+      if (ctx->detail_past_chart && ctx->detail_past_series) {
+        lv_chart_set_value_by_id(ctx->detail_past_chart, ctx->detail_past_series, h, scaled);
+        ctx->detail_solid_until = h;
+      }
+      point_has_temp[h] = true;
+      if (!has_temp) {
+        min_temp = scaled;
+        max_temp = scaled;
+        has_temp = true;
+      } else {
+        if (scaled < min_temp) min_temp = scaled;
+        if (scaled > max_temp) max_temp = scaled;
+      }
+      for (int marker = 0; marker < kDetailMarkerCount - 1; ++marker) {
+        if (marker_hours[marker] != h) continue;
+        marker_has_temp[marker] = true;
+        marker_temp[marker] = ctx->past_temp[h];
+      }
+    }
+  }
+
   const bool whole_day_missing = !has_same_day_hourly_content;
   if (whole_day_missing) {
     has_temp = false;
@@ -1988,6 +2089,10 @@ static bool update_detail_view(WeatherPopupContext* ctx, int day_index) {
     max_precipitation = 0;
     lv_chart_set_all_value(ctx->detail_temp_chart, ctx->detail_temp_series, LV_CHART_POINT_NONE);
     lv_chart_set_all_value(ctx->detail_precip_chart, ctx->detail_precip_series, 0);
+    if (ctx->detail_past_chart && ctx->detail_past_series) {
+      lv_chart_set_all_value(ctx->detail_past_chart, ctx->detail_past_series, LV_CHART_POINT_NONE);
+    }
+    ctx->detail_solid_until = -1;
   }
 
   if (has_temp) {
@@ -2012,6 +2117,12 @@ static bool update_detail_view(WeatherPopupContext* ctx, int day_index) {
     ctx->detail_temp_max = 100;
     lv_chart_set_range(ctx->detail_temp_chart, LV_CHART_AXIS_PRIMARY_Y, 0, 100);
     lv_chart_refresh(ctx->detail_temp_chart);
+  }
+  // The solid measured line keeps the dotted line's scale.
+  if (ctx->detail_past_chart && ctx->detail_past_series) {
+    lv_chart_set_range(ctx->detail_past_chart, LV_CHART_AXIS_PRIMARY_Y,
+                       ctx->detail_temp_min, ctx->detail_temp_max);
+    lv_chart_refresh(ctx->detail_past_chart);
   }
 
   if (!has_precipitation) {
@@ -2191,7 +2302,7 @@ static bool update_detail_view(WeatherPopupContext* ctx, int day_index) {
 
     if (ctx->detail_time_lines[marker]) {
       if (!whole_day_missing &&
-          (!clip_today || marker_hours[marker] >= now_hour) &&
+          (!clip_today || marker_hours[marker] >= now_hour || marker_has_temp[marker]) &&
           !hidden_time_for_now &&
           !(end_missing_marker && marker == (kDetailMarkerCount - 1))) {
         lv_obj_set_pos(ctx->detail_time_lines[marker], marker_x, full_guide_top);
@@ -3856,7 +3967,9 @@ static void build_popup_ui(WeatherPopupContext* ctx, const WeatherPopupInit& ini
   lv_obj_set_style_pad_top(detail_temp_chart, 0, 0);
   lv_obj_set_style_pad_bottom(detail_temp_chart, 0, 0);
   lv_obj_set_style_line_width(detail_temp_chart, 3, LV_PART_ITEMS);
-  lv_obj_set_style_line_opa(detail_temp_chart, LV_OPA_COVER, LV_PART_ITEMS);
+  // No line of its own: the measured hours are solid on detail_past_chart,
+  // the forecast is dotted by draw_forecast_dots (the color stays for them).
+  lv_obj_set_style_line_opa(detail_temp_chart, LV_OPA_TRANSP, LV_PART_ITEMS);
   lv_obj_set_style_line_color(detail_temp_chart, lv_color_hex(ui_theme::text()), LV_PART_ITEMS);
   lv_obj_set_style_line_rounded(detail_temp_chart, true, LV_PART_ITEMS);
   lv_obj_set_style_size(detail_temp_chart, 6, 6, LV_PART_INDICATOR);
@@ -3871,6 +3984,32 @@ static void build_popup_ui(WeatherPopupContext* ctx, const WeatherPopupInit& ini
   lv_chart_set_point_count(detail_temp_chart, kDetailChartPointCount);
   ctx->detail_temp_series =
       lv_chart_add_series(detail_temp_chart, lv_color_hex(ui_theme::text()), LV_CHART_AXIS_PRIMARY_Y);
+  lv_obj_add_event_cb(detail_temp_chart, draw_forecast_dots, LV_EVENT_DRAW_POST, ctx);
+
+  // The measured hours, solid, exactly over the chart above (same size,
+  // insets and range; no points of its own).
+  lv_obj_t* detail_past_chart = lv_chart_create(chart_wrap);
+  ctx->detail_past_chart = detail_past_chart;
+  lv_obj_set_size(detail_past_chart, LV_PCT(100), kDetailTempChartHeight);
+  lv_obj_set_pos(detail_past_chart, 0, kDetailTempChartTop);
+  lv_obj_set_style_bg_opa(detail_past_chart, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(detail_past_chart, 0, 0);
+  lv_obj_set_style_pad_left(detail_past_chart, kDetailChartLeftInset, 0);
+  lv_obj_set_style_pad_right(detail_past_chart, kDetailChartRightInset, 0);
+  lv_obj_set_style_pad_top(detail_past_chart, 0, 0);
+  lv_obj_set_style_pad_bottom(detail_past_chart, 0, 0);
+  lv_obj_set_style_line_width(detail_past_chart, 3, LV_PART_ITEMS);
+  lv_obj_set_style_line_opa(detail_past_chart, LV_OPA_COVER, LV_PART_ITEMS);
+  lv_obj_set_style_line_rounded(detail_past_chart, true, LV_PART_ITEMS);
+  lv_obj_set_style_size(detail_past_chart, 0, 0, LV_PART_INDICATOR);
+  lv_obj_remove_flag(detail_past_chart, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_remove_flag(detail_past_chart, LV_OBJ_FLAG_CLICKABLE);
+  lv_chart_set_div_line_count(detail_past_chart, 0, 0);
+  lv_chart_set_type(detail_past_chart, LV_CHART_TYPE_LINE);
+  lv_chart_set_point_count(detail_past_chart, kDetailChartPointCount);
+  ctx->detail_past_series =
+      lv_chart_add_series(detail_past_chart, lv_color_hex(ui_theme::text()), LV_CHART_AXIS_PRIMARY_Y);
+  lv_chart_set_all_value(detail_past_chart, ctx->detail_past_series, LV_CHART_POINT_NONE);
 
   lv_obj_t* current_dot = lv_obj_create(chart_wrap);
   ctx->detail_current_dot = current_dot;
@@ -4205,6 +4344,77 @@ static void show_today_view(WeatherPopupContext* ctx) {
   if (day >= 0) show_day_view(ctx, day);
 }
 
+// Numeric history answers (mqtt_handlers.cpp) for the popup's temperature
+// sensor: today's hours before now (weather_past_hours.h).
+static String g_weather_history_payload;
+static bool g_weather_history_pending = false;
+
+void queue_weather_popup_history(const char* payload, size_t len) {
+  if (!payload || !len || !g_weather_popup_ctx || !g_weather_popup_ctx->temperature_sensor.length()) return;
+  int begin = -1;
+  int end = -1;
+  if (!hometiles_json::stringSpan(payload, static_cast<int>(len), "entity_id", &begin, &end)) return;
+  const String& sensor = g_weather_popup_ctx->temperature_sensor;
+  if (static_cast<int>(sensor.length()) != end - begin ||
+      strncasecmp(payload + begin, sensor.c_str(), sensor.length()) != 0) {
+    return;
+  }
+  g_weather_history_payload = String();
+  g_weather_history_payload.concat(payload, len);
+  g_weather_history_pending = true;
+}
+
+static void apply_temperature_history(WeatherPopupContext* ctx, const String& payload) {
+  if (!ctx || !payload.length()) return;
+  DynamicJsonDocument doc(24576);
+  if (deserializeJson(doc, payload)) return;
+  if (!ctx->temperature_sensor.equalsIgnoreCase(doc["entity_id"] | "")) return;
+  JsonArrayConst values = doc["values"].as<JsonArrayConst>();
+  const int32_t period_s = static_cast<int32_t>(doc["period_minutes"] | 0) * 60;
+  if (values.isNull() || values.size() == 0 || period_s <= 0) return;
+
+  String today;
+  int now_hour = 0;
+  if (!get_local_now_parts(today, now_hour)) return;
+  const time_t now = time(nullptr);
+  struct tm day_tm;
+  if (!localtime_r(&now, &day_tm)) return;
+  int64_t hour_start[weather_past_hours::kHours];
+  for (int h = 0; h < weather_past_hours::kHours; ++h) {
+    struct tm at = day_tm;
+    at.tm_hour = h;
+    at.tm_min = 0;
+    at.tm_sec = 0;
+    at.tm_isdst = -1;
+    hour_start[h] = static_cast<int64_t>(mktime(&at));
+  }
+
+  const int count = static_cast<int>(values.size());
+  std::vector<float> samples(count, NAN);
+  for (int i = 0; i < count; ++i) {
+    JsonVariantConst v = values[i];
+    if (v.is<float>() || v.is<int>()) samples[i] = v.as<float>();
+  }
+  int64_t range_start = 0;
+  JsonVariantConst start = doc["range_start"];
+  if (start.is<long long>()) range_start = start.as<long long>();
+  else if (start.is<const char*>()) range_start = strtoll(start.as<const char*>(), nullptr, 10);
+  if (range_start <= 0) range_start = static_cast<int64_t>(now) - static_cast<int64_t>(count) * period_s;
+
+  const int filled = weather_past_hours::fill(samples.data(), count, range_start, period_s,
+                                              hour_start, now_hour, ctx->past_temp, ctx->past_has);
+  ctx->past_date = today;
+  Serial.printf("[WeatherPopup] %s: %d measured hours before %02d:00\n",
+                ctx->temperature_sensor.c_str(), filled, now_hour);
+  if (is_popup_visible(ctx) && ctx->view_mode == WeatherPopupViewMode::Day &&
+      ctx->selected_day_index >= 0 && ctx->selected_day_index < kCols &&
+      ctx->forecast_data[ctx->selected_day_index].date_local == today) {
+    // Not the detail update alone: it hides the day container while it
+    // updates, and only the view switch in show_day_view() shows it again.
+    show_day_view(ctx, ctx->selected_day_index);
+  }
+}
+
 void show_weather_popup(const WeatherPopupInit& init) {
   const ui_theme::SurfaceScope popup_scope = popup_surface::scope();
   const bool on_today = g_open_next_on_today;
@@ -4254,6 +4464,14 @@ void show_weather_popup(const WeatherPopupInit& init) {
   // its disc). They showed the last opening's colors until the content was
   // applied after that frame (user 2026-10-28: an element bottom left).
   apply_init_to_context(ctx, init);
+  // A plain opening shows the days, whatever view the last opening left
+  // (user 2026-11-26); "hours:<id>" opens on today's hours (on_today).
+  if (!on_today && ctx->view_mode != WeatherPopupViewMode::Week) show_week_view(ctx);
+  // Today's hours before now come from the temperature sensor's history:
+  // the Sensor popup's 24 h request, so both share one answer.
+  if (ctx->temperature_sensor.length()) {
+    mqttPublishHistoryRequest(ctx->temperature_sensor.c_str(), 24, 5, 288);
+  }
 }
 
 void preload_weather_popup() {
@@ -4391,6 +4609,11 @@ void process_weather_popup_queue() {
             g_weather_popup_ctx->entity_id.c_str(), cached)) {
       apply_weather_header(g_weather_popup_ctx, cached);
     }
+  }
+  if (g_weather_history_pending) {
+    g_weather_history_pending = false;
+    apply_temperature_history(g_weather_popup_ctx, g_weather_history_payload);
+    g_weather_history_payload = String();
   }
 
   // The very first payload is prepared immediately, so even a user who opens

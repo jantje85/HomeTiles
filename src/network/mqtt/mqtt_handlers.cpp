@@ -12,6 +12,7 @@
 #include "src/ui/tabs/tiles/tab_tiles_unified.h"
 #include "src/ui/screensaver/screensaver_config.h"
 #include "src/ui/popups/sensor/sensor_popup.h"
+#include "src/ui/popups/weather/weather_popup.h"
 #include "src/ui/popups/camera/camera_popup.h"
 #include "src/ui/screensaver/image_screensaver.h"
 #include "src/video/camera_geometry.h"
@@ -496,6 +497,7 @@ static bool replay_history_response(const char* entity_id, uint16_t hours,
                 static_cast<unsigned long>((millis() - entry->stored_ms) / 1000));
   queue_sensor_popup_history(nullptr, entry->payload, entry->length);
   queue_tile_graph_history(nullptr, entry->payload, entry->length);
+  queue_weather_popup_history(entry->payload, entry->length);
   return true;
 }
 
@@ -2325,6 +2327,7 @@ static void processMqttMessage(char* topic, uint8_t* payload, unsigned int lengt
     queue_sensor_popup_history(nullptr, large_buf, copy_len);
     if (!is_discrete) {
       queue_tile_graph_history(nullptr, large_buf, copy_len);
+      queue_weather_popup_history(large_buf, copy_len);
     }
     return;
   }
