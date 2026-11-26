@@ -1981,7 +1981,10 @@ static bool update_detail_view(WeatherPopupContext* ctx, int day_index) {
       has_same_day_hourly_content = true;
     }
 
-    if (hour.has_temp) {
+    // The current hour's measured value (below) replaces its forecast.
+    const bool measured_now = clip_today && is_same_day && hour.hour_local == now_hour &&
+                              ctx->past_date == day.date_local && ctx->past_has[now_hour];
+    if (hour.has_temp && !measured_now) {
       const int scaled = scale_forecast_temp(hour.temp);
       const int point_id = is_next_day_midnight ? 24 : hour.hour_local;
       lv_chart_set_value_by_id(ctx->detail_temp_chart, ctx->detail_temp_series, point_id, scaled);
@@ -2053,12 +2056,18 @@ static bool update_detail_view(WeatherPopupContext* ctx, int day_index) {
     }
   }
 
-  // Today's hours before now (user 2026-11-26: they stayed empty, since the
+  // Today's hours up to now (user 2026-11-26: they stayed empty, since the
   // forecast starts at the current hour): the temperature sensor's measured
-  // values, so the line runs through the whole day into the forecast.
+  // values, so the line runs through the whole day into the forecast. The
+  // current hour is measured too: met.no's hourly forecast starts at the next
+  // whole hour, which left a gap between the last measured hour and it.
   if (clip_today && ctx->past_date == day.date_local) {
-    for (int h = 0; h < now_hour && h < kDetailDataHourCount; ++h) {
+    for (int h = 0; h <= now_hour && h < kDetailDataHourCount; ++h) {
       if (!ctx->past_has[h]) continue;
+      if (h == now_hour) {
+        now_marker_has_temp = true;
+        now_marker_temp = ctx->past_temp[h];
+      }
       const int scaled = scale_forecast_temp(ctx->past_temp[h]);
       lv_chart_set_value_by_id(ctx->detail_temp_chart, ctx->detail_temp_series, h, scaled);
       if (ctx->detail_past_chart && ctx->detail_past_series) {

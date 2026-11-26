@@ -353,7 +353,7 @@ Shows current conditions and the next days from a `weather` entity. The number o
 </figure>
 </div>
 
-**Popup:** temperatures, precipitation, and rain probability for the next days or by hour. Use the arrows to browse the available forecast. Tapping the tile always opens the days; another tile's **Tap opens** can open today's hours directly. In the hours, the forecast is a dotted line. With a **Temperature sensor** (below), today's hours before now show that sensor's measured temperature as a solid line, from its 24 h history.
+**Popup:** temperatures, precipitation, and rain probability for the next days or by hour. Use the arrows to browse the available forecast. Tapping the tile always opens the days; another tile's **Tap opens** can open today's hours directly. In the hours, the forecast is a dotted line. With a **Temperature sensor** (below), today's hours up to the current one show that sensor's measured temperature as a solid line, from its 24 h history, so the line has no gap when the forecast starts at the next hour.
 
 **Icons:** weather icons are filled and colored (sun gold, clouds grey, rain blue, snow ice blue, thunderstorms purple, wind teal, night grey blue). Turn off **Colored weather icons** in the tile settings to keep the white outlines. With **Fill**, the tile takes the color of the current weather; an icon color you set yourself draws the whole icon in that color. When the Bridge sends sunrise and sunset, partly cloudy and clear hours after sunset show the moon.
 

@@ -1,9 +1,12 @@
 // Weather popup, today's hours (user 2026-11-26): the hours before now showed
 // nothing, because the forecast starts at the current hour. They now show the
 // measured temperature of the Weather tile's temperature sensor (its 24 h
-// history, the request the Sensor popup makes), up to the current hour; the
-// forecast goes on from there. A plain opening of the Weather tile shows the
-// days again, whatever view the last opening left.
+// history, the request the Sensor popup makes), up to and including the
+// current hour; the forecast goes on from there. A plain opening of the
+// Weather tile shows the days again, whatever view the last opening left.
+// The current hour is measured too (user 2026-11-26 22:49: met.no's hourly
+// forecast starts at the next whole hour, so hour 22 had no point and the
+// line broke between 21:00 and 23:00).
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,15 +40,29 @@ int main() {
   float out[kHours];
   bool has[kHours];
 
-  // 24 h of 5-min buckets ending at 13:00: hours 0..12 get a value, the
-  // current hour and later stay the forecast's.
+  // 24 h of 5-min buckets ending at 13:00: hours 0..13 get a value (13:00
+  // from the half hour before it), later hours stay the forecast's.
   const int count = 288;
   const int64_t start = day + 13 * 3600 - 24 * 3600;
   float values[count];
   for (int i = 0; i < count; ++i) values[i] = 2.0f;
-  assert(fill(values, count, start, 300, hour_start, 13, out, has) == 13);
-  for (int h = 0; h < 13; ++h) assert(has[h] && near(out[h], 2.0f));
-  for (int h = 13; h < kHours; ++h) assert(!has[h]);
+  assert(fill(values, count, start, 300, hour_start, 13, out, has) == 14);
+  for (int h = 0; h <= 13; ++h) assert(has[h] && near(out[h], 2.0f));
+  for (int h = 14; h < kHours; ++h) assert(!has[h]);
+
+  // At 22:49 (history up to 22:45) hour 22 averages 21:30..22:45: the line
+  // reaches the current hour instead of stopping at 21:00.
+  {
+    const int64_t now_start = day + 22 * 3600 + 49 * 60 - 24 * 3600;
+    float now_values[count];
+    for (int i = 0; i < count; ++i) {
+      const int64_t t = now_start + (int64_t)i * 300;
+      now_values[i] = t >= day + 22 * 3600 ? 3.0f : 1.0f;
+    }
+    fill(now_values, count, now_start, 300, hour_start, 22, out, has);
+    assert(has[21] && has[22] && !has[23]);
+    assert(out[22] > 1.0f && out[22] < 3.0f);
+  }
 
   // The value at hh:00 is the mean of the buckets starting within 30 min of
   // it: 05:00 averages 04:30..05:25 (6 buckets of 4 and 6 of 6 -> 5).
@@ -63,7 +80,7 @@ int main() {
     if (t >= day + 7 * 3600 + 1800 && t < day + 8 * 3600 + 1800) values[i] = NAN;
     if (t >= day + 9 * 3600 + 1800 && t < day + 10 * 3600) values[i] = NAN;
   }
-  assert(fill(values, count, start, 300, hour_start, 13, out, has) == 12);
+  assert(fill(values, count, start, 300, hour_start, 13, out, has) == 13);
   assert(!has[8]);
   assert(has[10] && near(out[10], 2.0f));
 
@@ -71,11 +88,14 @@ int main() {
   const int64_t late = day + 3 * 3600;
   float short_values[120];
   for (int i = 0; i < 120; ++i) short_values[i] = 1.5f;
-  assert(fill(short_values, 120, late, 300, hour_start, 13, out, has) == 10);
+  assert(fill(short_values, 120, late, 300, hour_start, 13, out, has) == 11);
   assert(!has[0] && !has[1] && !has[2] && has[3] && near(out[3], 1.5f));
 
-  // Nothing to do at midnight or without usable input.
-  assert(fill(values, count, start, 300, hour_start, 0, out, has) == 0);
+  // Just after midnight, hour 0 comes from the half hour around it.
+  assert(fill(values, count, start, 300, hour_start, 0, out, has) == 1);
+  assert(has[0] && !has[1]);
+  // Nothing to do without usable input.
+  assert(fill(values, count, start, 300, hour_start, -1, out, has) == 0);
   assert(fill(values, 0, start, 300, hour_start, 13, out, has) == 0);
   assert(fill(values, count, start, 0, hour_start, 13, out, has) == 0);
   assert(fill(nullptr, count, start, 300, hour_start, 13, out, has) == 0);
@@ -123,6 +143,10 @@ assert.match(mqtt, /static bool replay_history_response\([\s\S]*?queue_weather_p
 assert.match(popup, /weather_past_hours::fill\(/);
 assert.doesNotMatch(popup, /if \(clip_today && hour\.hour_local < now_hour\) continue;/);
 assert.match(popup, /ctx->past_has\[h\]/);
+// ...including the current hour, which then gives the "now" marker its
+// temperature (the dot sits on the measured line).
+assert.match(popup, /for \(int h = 0; h <= now_hour && h < kDetailDataHourCount; \+\+h\)/);
+assert.match(popup, /if \(h == now_hour\) \{\s*now_marker_has_temp = true;\s*now_marker_temp = ctx->past_temp\[h\];/);
 
 // The measured hours redraw the open day through show_day_view():
 // update_detail_view() hides the day container while it updates and only
