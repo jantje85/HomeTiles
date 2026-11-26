@@ -1,6 +1,6 @@
 # HomeTiles shared project context
 
-Last reviewed: 2026-11-24
+Last reviewed: 2026-10-29
 
 ## Sources of truth
 
@@ -8,6 +8,7 @@ Last reviewed: 2026-11-24
 - Device support and validation: `docs/index.md`; ESP32-P4/ESP-Hosted patches: `tools/esp-hosted-3.3.7-rx-fix/README.md`
 - Release procedure: `RELEASING.md`. Live bug status: newest GitHub issue comments; recheck online before changing an issue status.
 - Bridge publishing requires separate authorization. Docs: `docs/`, `mkdocs.yml`, `overrides/` (gh-pages).
+- This file: below 160 lines and 12 KiB (`test-project-context-size.mjs`); current facts only.
 
 ## Releases and builds
 
@@ -22,8 +23,7 @@ Last reviewed: 2026-11-24
 
 - Vacuum tile 29 (#50, `src/types/vacuum/`), Bridge level 6; V2 HW ok, others pending.
 - Camera tile "Kamera / Bild" (v0.9.8, `camera_entries.h`): one source per tile, entries in `/_tile_flow_entities`; Bridge makes one `camera.ht_*` per thing. "Zuletzt gewählt" RAM only (decided). Bergfex: no (operators hold the rights).
-- Power flow 28 ("Leistungsfluss", picture 65): nodes in `/_tile_flow_entities`, options in key_code, node tap = Sensor popup; V2 HW ok.
-- Sensor "Tap opens" (`tile_tap_target.h`), View path, no Bridge, back on close: CrowPanel HW ok (popup, camera full screen, weather by hour). Press-end must run before the target is queued (it cancels pending navigation); tap return waits while a camera is visible in full screen. Power flow Rules: battery by charge, HW pending.
+- Power flow tile 28 ("Leistungsfluss", `src/types/power_flow/`, picture 65): nodes in `/_tile_flow_entities`, options in key_code, node tap = Sensor popup; V2 HW ok.
 - Media popup: layouts `sensor_display_mode` 0 cover left, 1 centre; controls only with their HA feature bit; menu box: speakers, source, library; tile/head icon state form (`state_icon.h`).
 - #116 (JC4880 camera popup ends after 18-60 min): Bridge waits 45 s per chunk ACK; reporter pending.
 - Issue #119 (Guition V1): own Helix (b501, `src/audio/helix_mp3`), TLS in PSRAM. Speaker audio from the Bridge (`docs-dev/audio-stream.md`): FFmpeg -> mono PCM over the camera tcp-ack listener (`HTAUD/1`); panels announce `"stream":"tcp-ack-v1"`. HW ok. Camera sound: lip-synced live track (b507 HW ok, b508 even gaps HW pending).
