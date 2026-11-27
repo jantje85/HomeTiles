@@ -28,6 +28,8 @@
 #include "src/ui/popups/light/light_popup.h"
 #include "src/ui/popups/sensor/sensor_popup.h"
 #include "src/types/sensor/look_view.h"
+#include "src/types/sensor/graph_today.h"
+#include "src/types/sensor/sensor_look.h"
 #include "src/ui/popups/media/media_popup.h"
 #include "src/ui/popups/climate/climate_popup.h"
 #include "src/types/types_registry.h"
@@ -4765,6 +4767,13 @@ void process_idle_media_updates() {
 }
 
 /* === Thread-safe tile graph history queue (MQTT -> main loop) === */
+// The local day around now for a graph scoped to today (graph_today.h):
+// false while the clock is not set yet.
+static bool tile_graph_local_day(int64_t& now, int64_t& day_start, int64_t& day_end) {
+  now = static_cast<int64_t>(time(nullptr));
+  return graph_today::local_day(now, day_start, day_end);
+}
+
 struct TileGraphHistoryUpdate {
   String entity_id;
   String payload;
@@ -4819,7 +4828,7 @@ static void apply_tile_graph_history(const char* target_entity, const char* payl
     for (uint8_t i = 0; i < TILES_PER_GRID; ++i) {
       const Tile& tile = grid.tiles[i];
       if (tile.type != TILE_SENSOR) continue;
-      if (tile.sensor_display_mode != 2) continue;  // Only graph mode
+      if (!sensor_look::is_graph(tile.sensor_display_mode)) continue;
       if (!tile.sensor_entity.equalsIgnoreCase(entity_id)) continue;
 
       SensorTileWidgets& w = sensors[i];
@@ -4871,6 +4880,30 @@ static void apply_tile_graph_history(const char* target_entity, const char* payl
         }
       }
 
+      // Today only (sensor_look::kGraphToday, graph_today.h): the buckets
+      // from local midnight on an axis of the whole day. The history ends at
+      // now when it does not say where it starts. Without the clock the tile
+      // shows its 24 h.
+      graph_today::Window day;
+      bool day_axis = false;
+      if (tile.sensor_display_mode == sensor_look::kGraphToday && !values.empty()) {
+        int64_t now = 0, day_start = 0, day_end = 0;
+        float period_minutes = 0.0f;
+        const int32_t period_s =
+            extract_json_number_field(json, "period_minutes", period_minutes) && period_minutes > 0.0f
+                ? static_cast<int32_t>(lroundf(period_minutes * 60.0f))
+                : static_cast<int32_t>(86400 / values.size());
+        if (tile_graph_local_day(now, day_start, day_end)) {
+          int64_t range_start = 0;
+          if (!graph_today::int_field(json.c_str(), static_cast<int>(json.length()), "range_start", range_start) ||
+              range_start <= 0) {
+            range_start = now - static_cast<int64_t>(values.size()) * period_s;
+          }
+          day_axis = graph_today::window(values.size(), range_start, period_s, day_start, day_end, day);
+          if (day_axis) graph_today::drop_before(values, day);
+        }
+      }
+
       if (values.empty()) {
         lv_chart_set_point_count(w.chart, 1);
         lv_chart_set_value_by_id(w.chart, w.series, 0, LV_CHART_POINT_NONE);
@@ -4901,6 +4934,10 @@ static void apply_tile_graph_history(const char* target_entity, const char* payl
           }
         }
       }
+
+      // Today's buckets in their slots of the whole day, after the gap fill:
+      // the rest of the day stays empty instead of carrying now's value.
+      if (day_axis) graph_today::lay_out(values, day);
 
       // One point per four pixels of the graph's width (the mean of each run,
       // about the mockup's 96 points on a two-cell tile): the area below the
@@ -5059,7 +5096,8 @@ static bool tile_graph_slot(uint16_t slot, const Tile*& tile, SensorTileWidgets*
   const uint8_t index = static_cast<uint8_t>(slot % TILES_PER_GRID);
   tile = &grid->tiles[index];
   widgets = &sensors[index];
-  return tile->type == TILE_SENSOR && tile->sensor_display_mode == 2 && widgets->chart && tile->sensor_entity.length();
+  return tile->type == TILE_SENSOR && sensor_look::is_graph(tile->sensor_display_mode) && widgets->chart &&
+         tile->sensor_entity.length();
 }
 
 void tile_graph_request_soon() { g_tile_graph_page_shown = true; }

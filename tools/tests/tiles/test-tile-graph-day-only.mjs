@@ -31,6 +31,8 @@ const harness = String.raw`
 // Linux libstdc++ puts it in the global namespace only through <math.h>.
 #include <math.h>
 #include "src/core/json_scan.h"
+#include "src/types/sensor/graph_today.h"
+#include "src/types/sensor/sensor_look.h"
 
 // The few Arduino String members the renderer's helpers use.
 struct String {
@@ -87,6 +89,8 @@ SensorTileWidgets* g_tab0_sensors = sensors;
 // No screensaver open (image_screensaver_tile_grid).
 SensorTileWidgets* g_screensaver_sensors = nullptr;
 const TileGridConfig* image_screensaver_tile_grid() { return nullptr; }
+// Only a graph scoped to today asks the clock (test-sensor-graph-today.mjs).
+static bool tile_graph_local_day(int64_t&, int64_t&, int64_t&) { return false; }
 
 ${fn('extract_json_string_field')}
 ${fn('extract_json_number_field')}

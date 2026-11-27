@@ -152,12 +152,12 @@
     else el.style?.removeProperty?.('--switch-span-h');
     const tallSize = switchTall ? ({1: 20, 2: 24, 3: 32, 4: 40}[Number(valueFont)] || 28) : 0;
     for (const size of [20, 24, 32, 40]) el.classList.toggle('switch-value-' + size, tallSize === size);
-    // A Sensor graph tile (display mode 2) has the Switch header beside the
+    // A Sensor graph tile (display mode 2, or 15 scoped to today) has the Switch header beside the
     // disc at the half-height value sizes (types/sensor/renderer.cpp); its
     // graph needs the Bridge's history, so the box below stays empty like
     // the panel's before the history arrives. An Energy tile with bars has
     // the same header and box (types/energy/renderer.cpp).
-    const sensorGraph = (Number(type) === 1 || Number(type) === 14) && Number(mode) === 2 && !halfHeight;
+    const sensorGraph = ((Number(type) === 1 && (Number(mode) === 2 || Number(mode) === 15)) || (Number(type) === 14 && Number(mode) === 2)) && !halfHeight;
     el.classList.toggle('sensor-graph', sensorGraph);
     // The looks below the header (types/sensor/sensor_look.h, admin-look.js):
     // the graph's header with the value beside the disc, or the title alone

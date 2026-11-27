@@ -8,6 +8,7 @@
 #include "src/ui/navigation/view_navigation.h"
 #include "src/ui/popups/sensor/sensor_popup.h"
 #include "src/ui/popups/sensor/sensor_forecast.h"
+#include "src/types/sensor/graph_today.h"
 #include "src/tiles/runtime/tile_icon_source.h"
 #include "src/ui/popups/light/light_popup.h"
 #include "src/ui/popups/climate/climate_popup.h"
@@ -318,6 +319,10 @@ struct SensorPopupContext {
   // a forecast, the index of now: the line is solid up to it, dotted after.
   String forecast_entity;
   int32_t forecast_now = -1;
+  // A Sensor graph tile scoped to today (graph_today.h): its 24H is Today,
+  // and today_axis while the graph shows midnight to now on the whole day.
+  bool today = false;
+  bool today_axis = false;
   // The graph's picture (graph_picture: area, dashed lines and line) in
   // RGB565 in PSRAM, computed again only when the line, the colors or the
   // size change (area_graph::picture_key); the line's points and its top
@@ -389,6 +394,12 @@ static void update_binary_state(SensorPopupContext* ctx,
                                 const String& icon_name);
 static String normalize_state_live_value(const String& value);
 static String normalize_state_history_value(const String& value);
+
+// The 24H button's word: Today on a tile scoped to today (the Energy
+// popup's short word, French "Auj."), else 24H.
+static const char* day_range_label(const SensorPopupContext* ctx) {
+  return ctx && ctx->today ? i18n::weather_today_button_label(configManager.getConfig().language) : "24H";
+}
 
 static HistoryRangeConfig get_history_range_config(SensorHistoryRange range) {
   switch (range) {
@@ -724,6 +735,7 @@ static void apply_init_to_context(SensorPopupContext* ctx, const SensorPopupInit
   ctx->editable_history_id = "";
   ctx->editable_requested_range = SensorHistoryRange::Day24;
   ctx->forecast_entity = init.editable ? String() : init.forecast_entity;
+  ctx->today = !init.editable && init.today;
   if (init.editable) {
     show_header_value(ctx, editable_display_number(editable_value), editable_display_unit(editable_value));
     apply_editable_icon_color(ctx, editable_value);
@@ -774,7 +786,7 @@ static void apply_init_to_context(SensorPopupContext* ctx, const SensorPopupInit
     if (ctx->binary_body) lv_obj_add_flag(ctx->binary_body, LV_OBJ_FLAG_HIDDEN);
     if (ctx->range_day_btn) {
       lv_obj_t* label = lv_obj_get_child(ctx->range_day_btn, 0);
-      if (label) lv_label_set_text(label, "24H");
+      if (label) lv_label_set_text(label, day_range_label(ctx));
     }
     if (ctx->range_week_btn) {
       lv_obj_t* label = lv_obj_get_child(ctx->range_week_btn, 0);
@@ -1060,6 +1072,11 @@ static int calc_day30_axis(String out_labels[], float out_frac[], int max_marker
 static int calc_time_axis(const SensorPopupContext* ctx, String out_labels[], float out_frac[], int max_markers) {
   if (!ctx || max_markers < 1) return 0;
 
+  // Today: the day's hours every 6 hours, on the chart's own span.
+  if (ctx->today_axis && ctx->chart_range_end > ctx->chart_range_start) {
+    return calc_span_hours_axis(static_cast<time_t>(ctx->chart_range_start),
+                                static_cast<time_t>(ctx->chart_range_end), 6, out_labels, out_frac, max_markers);
+  }
   // With a forecast the range runs from half the span ago to half ahead.
   if (ctx->forecast_now >= 0 && ctx->chart_range_end > ctx->chart_range_start) {
     return calc_span_hours_axis(static_cast<time_t>(ctx->chart_range_start), static_cast<time_t>(ctx->chart_range_end),
@@ -1231,6 +1248,7 @@ static void clear_chart(SensorPopupContext* ctx, uint16_t points) {
   ctx->history_values_count = 0;
   ctx->readout_point = -1;
   ctx->forecast_now = -1;
+  ctx->today_axis = false;
   // A kept readout leaves with its data; the next history shows it again.
   if (ctx->readout_kind == kReadoutChart) clear_sensor_readout(ctx);
   lv_chart_set_point_count(ctx->chart, points);
@@ -3393,6 +3411,26 @@ static void apply_history_payload(SensorPopupContext* ctx, const char* payload) 
     }
   }
 
+  // A Today tile's 24H is today (graph_today.h): yesterday's buckets go
+  // before the gaps are filled, today's lie on the whole day after. The
+  // history ends at now when it does not say where it starts; without the
+  // clock it stays the 24 h.
+  graph_today::Window day;
+  int64_t day_start = 0, day_end = 0;
+  const int64_t now_s = static_cast<int64_t>(time(nullptr));
+  const int32_t period_s = static_cast<int32_t>(payload_period_minutes) * 60;
+  const uint64_t given_start = extract_epoch(doc["range_start"]);
+  const bool day_axis = ctx->today && !ctx->editable && ctx->history_range == SensorHistoryRange::Day24 &&
+                        period_s > 0 && graph_today::local_day(now_s, day_start, day_end) &&
+                        graph_today::window(count,
+                                            given_start ? static_cast<int64_t>(given_start)
+                                                        : now_s - static_cast<int64_t>(count) * period_s,
+                                            period_s, day_start, day_end, day);
+  if (day_axis) {
+    graph_today::drop_before(plot_values, day);
+    count = plot_values.size();
+  }
+
   // Fill gaps as HA does: carry the last valid value into missing buckets,
   // including filling the prefix with the first valid value.
   size_t first_numeric = count;
@@ -3416,13 +3454,24 @@ static void apply_history_payload(SensorPopupContext* ctx, const char* payload) 
     }
   }
 
+  if (day_axis) {
+    graph_today::lay_out(plot_values, day);
+    count = plot_values.size();
+    points = static_cast<uint16_t>(count);
+  }
+
   // A forecast (the tile's forecast entity): the newest half of the history
   // and the coming half from the forecast, NAN where it ends (a gap, never the
   // last value carried on). The range moves with it.
   uint64_t range_start = extract_epoch(doc["range_start"]);
   uint64_t range_end = extract_epoch(doc["range_end"]);
   ctx->forecast_now = -1;
-  if (!ctx->editable && forecast_range(ctx->history_range)) {
+  if (day_axis) {
+    range_start = static_cast<uint64_t>(day_start);
+    range_end = static_cast<uint64_t>(graph_today::last_slot_start(day, day_start, period_s));
+  }
+  ctx->today_axis = day_axis;
+  if (!ctx->editable && !day_axis && forecast_range(ctx->history_range)) {
     static sensor_forecast::Series forecast;
     if (cached_forecast(ctx, forecast)) {
       const int64_t now = range_end ? static_cast<int64_t>(range_end) : static_cast<int64_t>(time(nullptr));
@@ -3457,7 +3506,8 @@ static void apply_history_payload(SensorPopupContext* ctx, const char* payload) 
     }
   }
 
-  set_range_buttons_visible(ctx, ctx->editable || numeric_count > 1);
+  // Just after midnight Today has no line yet; the other ranges stay a tap away.
+  set_range_buttons_visible(ctx, ctx->editable || numeric_count > 1 || day_axis);
 
   int scale = 1;
   if (has_range) {

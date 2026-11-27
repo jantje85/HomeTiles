@@ -33,10 +33,17 @@ enum Mode : uint8_t {
   kTickRing = 12,      // lab GS: closed ring of stripes, value in it
   kRingHead = 13,      // closed ring, value in the head (user 2026-10-28)
   kTickRingHead = 14,  // closed ring of stripes, value in the head
+  // The graph scoped to today: midnight to now on an axis of the whole day
+  // (graph_today.h; user 2026-11-27, the Energy page's Solar today and
+  // Battery graphs).
+  kGraphToday = 15,
 };
-inline constexpr uint8_t kLastMode = kTickRingHead;
+inline constexpr uint8_t kLastLook = kTickRingHead;
+inline constexpr uint8_t kLastMode = kGraphToday;
 
-inline bool is_look(uint8_t mode) { return mode >= kLevelSide && mode <= kLastMode; }
+inline bool is_look(uint8_t mode) { return mode >= kLevelSide && mode <= kLastLook; }
+// The graph in either range: the last 24 h or today.
+inline bool is_graph(uint8_t mode) { return mode == kGraph || mode == kGraphToday; }
 // The value sits in the arc or ring; the head shows the title alone,
 // right-aligned (lab: "nur Titel oben rechtsbündig").
 inline bool value_inside(uint8_t mode) {

@@ -31,6 +31,7 @@ const harness = String.raw`
 #include <cstring>
 #include <string>
 #include <vector>
+#include "src/types/sensor/sensor_look.h"
 
 // The few Arduino String members the queue uses.
 struct String {

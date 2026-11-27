@@ -947,6 +947,11 @@ struct Strings {
   const char* energy_summary_paid_per_kwh;
   const char* energy_summary_market;
   const char* energy_summary_saved;
+  // Sensor graph's range (types/sensor/graph_today.h): its label, the last
+  // 24 h and today.
+  const char* sensor_graph_span;
+  const char* sensor_graph_last_day;
+  const char* sensor_graph_today;
 };
 
 // Locale-specific display rules and short runtime strings shared by

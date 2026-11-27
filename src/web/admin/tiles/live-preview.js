@@ -71,7 +71,7 @@
     // value in the header row beside the disc like a half-height tile
     // (types/sensor/renderer.cpp).
     const sensorMode = document.getElementById(prefix + '_sensor_display_mode')?.value || '0';
-    const sensorGraph = type === '1' && (sensorMode === '2' ||
+    const sensorGraph = type === '1' && (sensorMode === '2' || sensorMode === '15' ||
       (typeof isSensorLookMode === 'function' && isSensorLookMode(sensorMode) && !sensorLookValueInside(sensorMode)));
     // A value inside a look's arc or ring offers every size, its Default the
     // 20 or 24 the panel draws there.

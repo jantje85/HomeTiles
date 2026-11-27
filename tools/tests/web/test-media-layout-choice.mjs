@@ -66,7 +66,7 @@ const after = ['week_start_label', 'settings_system', 'tile_rules_power_flow_hin
   'energy_summary_net_cost', 'energy_summary_total', 'energy_summary_solar', 'energy_summary_battery',
   'energy_summary_grid', 'energy_summary_house', 'energy_summary_heat_pump', 'energy_summary_grid_sold',
   'energy_summary_bought', 'energy_summary_sold', 'energy_summary_paid_per_kwh', 'energy_summary_market',
-  'energy_summary_saved'];
+  'energy_summary_saved', 'sensor_graph_span', 'sensor_graph_last_day', 'sensor_graph_today'];
 assert.deepEqual(declared.slice(-fields.length - after.length, -after.length), fields, 'the media texts end the Strings schema');
 assert.deepEqual(declared.slice(-after.length), after);
 const i18n = read('src/core/i18n/i18n.cpp');

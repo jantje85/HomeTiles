@@ -35,7 +35,7 @@ These types show or control a Home Assistant entity.
 
 ### Sensor
 
-Shows a numeric or text-valued `sensor.*` entity. Configure the unit, decimals, and value size. **Display mode** adds a gauge, a graph of the last 24 hours, a bar, an arc, or a ring below the header with a minimum and maximum: filled, as a line, or striped, with the value in the header or inside the arc or ring.
+Shows a numeric or text-valued `sensor.*` entity. Configure the unit, decimals, and value size. **Display mode** adds a gauge, a graph (**Range**: the last 24 hours, or **Today** from midnight to now on an axis of the whole day, so a daily counter no longer drops to 0 mid-graph; its popup's **24H** button then reads **Today** and shows the same day), a bar, an arc, or a ring below the header with a minimum and maximum: filled, as a line, or striped, with the value in the header or inside the arc or ring.
 
 <div class="ht-type-shots ht-type-pair" markdown>
 <div class="ht-type-stack" markdown>
@@ -163,7 +163,7 @@ Slider edits are sent on release; step and time edits are grouped after a short 
 
 ### Energy
 
-Shows Home Assistant **Energy Dashboard** statistics for electricity, gas, water, or cost. Enable the matching [Bridge energy category](bridge.md#energy-dashboard). Configure the energy entity, unit, decimals, and value size. **Display mode: Graph** shows today's hours as bars below the header.
+Shows Home Assistant **Energy Dashboard** statistics for electricity, gas, water, or cost. Enable the matching [Bridge energy category](bridge.md#energy-dashboard). Configure the energy entity, unit, decimals, and value size. **Display mode: Graph** shows today's hours as bars below the header. A source counted in MWh or Wh is shown in kWh, on the tile and in its popup.
 
 <div class="ht-type-shots" markdown>
 <figure class="ht-screenshot">

@@ -1,4 +1,5 @@
 #include "src/types/energy/energy_data.h"
+#include "src/types/energy/energy_units.h"
 
 #include <ArduinoJson.h>
 #include <cstring>
@@ -298,9 +299,12 @@ void parse_energy_response(const char* payload) {
         entry.unit = cached_unit_for_entry(entry.id);
       }
     }
+    // A source in MWh or Wh in kWh (energy_units.h).
+    const float to_kwh = energy_units::kwh_factor(entry.unit.c_str());
+    if (to_kwh != 1.0f) entry.unit = "kWh";
 
     JsonVariant total = obj["total"];
-    entry.total = total.isNull() ? 0.0f : apply_energy_sign(total.as<float>(), entry.sign);
+    entry.total = total.isNull() ? 0.0f : apply_energy_sign(total.as<float>() * to_kwh, entry.sign);
     JsonVariant cost = obj["cost"];
     if (!cost.isNull()) {
       entry.cost = cost.as<float>();
@@ -316,7 +320,7 @@ void parse_energy_response(const char* payload) {
           entry.value_valid[idx] = false;
           entry.values[idx] = 0.0f;
         } else {
-          float f = apply_energy_sign(v.as<float>(), entry.sign);
+          float f = apply_energy_sign(v.as<float>() * to_kwh, entry.sign);
           entry.value_valid[idx] = isfinite(f);
           entry.values[idx] = entry.value_valid[idx] ? f : 0.0f;
         }

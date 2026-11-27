@@ -77,6 +77,9 @@ void append_sensor_fields_html(String& html, const String& tab_id) {
   append_switch_choice(html, tab_id, "sensor_ring", tr.sensor_layout_ring, rings, 2);
   const SwitchChoice places[] = {{"0", tr.sensor_value_top}, {"1", tr.sensor_value_inside}};
   append_switch_choice(html, tab_id, "sensor_place", tr.sensor_layout_value, places, 2);
+  // The graph's range: the last 24 h or today, midnight to now (graph_today.h).
+  const SwitchChoice spans[] = {{"0", tr.sensor_graph_last_day}, {"1", tr.sensor_graph_today}};
+  append_switch_choice(html, tab_id, "sensor_span", tr.sensor_graph_span, spans, 2);
   // The range of the gauge and of every look, both fields in one row; the
   // old gauge's own shape below it.
   html += R"html(                <div id=")html";

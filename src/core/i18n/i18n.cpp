@@ -766,6 +766,9 @@ static const Strings kStringsDe = {
     "Bezahlt pro kWh",
     "Marktschnitt",
     "Gespart durch Solar + Batterie",
+    "Zeitraum",
+    "Letzte 24 h",
+    "Heute",
 };
 
 static const Strings kStringsEn = {
@@ -1527,6 +1530,9 @@ static const Strings kStringsEn = {
     "Paid per kWh",
     "market avg",
     "Saved by solar + battery",
+    "Range",
+    "Last 24 h",
+    "Today",
 };
 
 static const Strings kStringsFr = {
@@ -2288,6 +2294,9 @@ static const Strings kStringsFr = {
     "Payé par kWh",
     "moy. marché",
     "Économisé grâce au solaire + batterie",
+    "Période",
+    "Dernières 24 h",
+    "Aujourd'hui",
 };
 
 static const LocaleProfile kLocaleDe = {
@@ -3467,6 +3476,9 @@ static const Strings kStringsPl = {
     "Zapłacono za kWh",
     "śr. rynek",
     "Zaoszczędzone dzięki słońcu + baterii",
+    "Zakres",
+    "Ostatnie 24 h",
+    "Dzisiaj",
 };
 
 static const Strings kStringsCs = {
@@ -4198,6 +4210,9 @@ static const Strings kStringsCs = {
     "Placeno za kWh",
     "prům. trh",
     "Ušetřeno díky soláru + baterii",
+    "Rozsah",
+    "Posledních 24 h",
+    "Dnes",
 };
 
 static const Strings kStringsEs = {
@@ -4929,6 +4944,9 @@ static const Strings kStringsEs = {
     "Pagado por kWh",
     "media mercado",
     "Ahorrado con solar + batería",
+    "Periodo",
+    "Últimas 24 h",
+    "Hoy",
 };
 
 static const Strings kStringsSk = {
@@ -5660,6 +5678,9 @@ static const Strings kStringsSk = {
     "Zaplatené za kWh",
     "priem. trh",
     "Ušetrené vďaka solárom + batérii",
+    "Rozsah",
+    "Posledných 24 h",
+    "Dnes",
 };
 
 static const Strings kStringsRu = {
@@ -6420,6 +6441,9 @@ static const Strings kStringsRu = {
     "Оплачено за кВт·ч",
     "ср. рынок",
     "Сэкономлено солнцем + батареей",
+    "Период",
+    "Последние 24 ч",
+    "Сегодня",
 };
 
 static const LocaleProfile kLocalePl = {

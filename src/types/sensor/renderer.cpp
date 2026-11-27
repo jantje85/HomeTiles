@@ -231,6 +231,8 @@ struct SensorEventData {
   bool tap_target_logged = false;
   // The popup's forecast entity (Tile::flow_entities, sensor_forecast.h).
   String forecast_entity;
+  // A graph scoped to today: so is the popup's 24H (graph_today.h).
+  bool today = false;
 };
 
 static bool is_disabled_token(const String& value);
@@ -301,6 +303,7 @@ static void sensor_popup_click_cb(lv_event_t* e) {
   init.editable = data->editable;
   init.icon_colors = data->icon_colors;
   init.forecast_entity = data->forecast_entity;
+  init.today = data->today;
   if (init.editable) {
     const EditableValue value = parse_editable_value(haBridgeConfig.findEditableValue(data->entity_id));
     init.value = value.state; init.unit = value.unit;
@@ -358,7 +361,7 @@ lv_obj_t* render_sensor_tile(lv_obj_t* parent, int col, int row, const Tile& til
   // 0 the value, 1 the gauge, 2 the graph, then the looks (sensor_look.h).
   const uint8_t display_mode = tile.span_h == 0.5f ? 0 : tile.sensor_display_mode;
   const bool gauge_enabled = (display_mode == 1);
-  const bool graph_enabled = (display_mode == 2);
+  const bool graph_enabled = sensor_look::is_graph(display_mode);
   const bool look_enabled = sensor_look::is_look(display_mode);
   // The bounds with their decimals (gauge_range.h, issue #83).
   float gauge_min = sensor_gauge::value(tile.sensor_gauge_min, tile.sensor_gauge_decimals);
@@ -691,6 +694,7 @@ lv_obj_set_style_bg_grad_dir(card, LV_GRAD_DIR_NONE, LV_PART_MAIN | LV_STATE_PRE
       data->view_id = tile.view_id;
     }
     if (tile.type == TILE_SENSOR) data->forecast_entity = tile.flow_entities;
+    if (tile.type == TILE_SENSOR) data->today = tile.sensor_display_mode == sensor_look::kGraphToday;
 
     const lv_event_code_t popup_event =
         (getTilePopupOpenMode(tile) == TILE_POPUP_OPEN_SHORT_PRESS)

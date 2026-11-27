@@ -37,7 +37,7 @@ function maybeFillTitleFromSwitch(tab) {
     'cover_value_font', 'lock_value_font', 'alarm_value_font', 'fan_value_font', 'vacuum_value_font', 'vacuum_layout',
     'camera_source', 'camera_display', 'camera_fit',
     'camera_head', 'camera_tap', 'switch_orientation', 'fan_orientation', 'sensor_layout', 'sensor_form',
-    'sensor_orientation', 'sensor_ring', 'sensor_place', 'sensor_value_font', 'sensor_popup_open_mode',
+    'sensor_orientation', 'sensor_ring', 'sensor_place', 'sensor_span', 'sensor_value_font', 'sensor_popup_open_mode',
     'energy_value_font', 'energy_display_mode', 'energy_popup_open_mode'];
 
   function syncSwitchChoices(tab) {

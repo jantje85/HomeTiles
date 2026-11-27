@@ -6890,12 +6890,12 @@ async function saveGestureEdge(select) {
     else el.style?.removeProperty?.('--switch-span-h');
     const tallSize = switchTall ? ({1: 20, 2: 24, 3: 32, 4: 40}[Number(valueFont)] || 28) : 0;
     for (const size of [20, 24, 32, 40]) el.classList.toggle('switch-value-' + size, tallSize === size);
-    // A Sensor graph tile (display mode 2) has the Switch header beside the
+    // A Sensor graph tile (display mode 2, or 15 scoped to today) has the Switch header beside the
     // disc at the half-height value sizes (types/sensor/renderer.cpp); its
     // graph needs the Bridge's history, so the box below stays empty like
     // the panel's before the history arrives. An Energy tile with bars has
     // the same header and box (types/energy/renderer.cpp).
-    const sensorGraph = (Number(type) === 1 || Number(type) === 14) && Number(mode) === 2 && !halfHeight;
+    const sensorGraph = ((Number(type) === 1 && (Number(mode) === 2 || Number(mode) === 15)) || (Number(type) === 14 && Number(mode) === 2)) && !halfHeight;
     el.classList.toggle('sensor-graph', sensorGraph);
     // The looks below the header (types/sensor/sensor_look.h, admin-look.js):
     // the graph's header with the value beside the disc, or the title alone
@@ -8004,7 +8004,7 @@ async function saveGestureEdge(select) {
     });
     bindLive(displayModeSelect, 'change', 'sensorDisplayMode', () => { syncGaugeUi(tab); updateTilePreview(tab); updateDraft(tab); scheduleAutoSave(tab); });
     // The Sensor menu's choices set the display mode (admin-editor.js).
-    for (const field of ['sensor_layout', 'sensor_form', 'sensor_orientation', 'sensor_ring', 'sensor_place']) {
+    for (const field of ['sensor_layout', 'sensor_form', 'sensor_orientation', 'sensor_ring', 'sensor_place', 'sensor_span']) {
       bindLive(document.getElementById(prefix + '_' + field), 'change', 'sensorChoice_' + field, () => applySensorLayoutChoices(tab));
     }
     bindLive(gaugeMinInput, 'input', 'sensorGaugeMin', () => { updateTilePreview(tab); updateDraft(tab); scheduleAutoSave(tab); });
@@ -8393,7 +8393,7 @@ async function saveGestureEdge(select) {
     // value in the header row beside the disc like a half-height tile
     // (types/sensor/renderer.cpp).
     const sensorMode = document.getElementById(prefix + '_sensor_display_mode')?.value || '0';
-    const sensorGraph = type === '1' && (sensorMode === '2' ||
+    const sensorGraph = type === '1' && (sensorMode === '2' || sensorMode === '15' ||
       (typeof isSensorLookMode === 'function' && isSensorLookMode(sensorMode) && !sensorLookValueInside(sensorMode)));
     // A value inside a look's arc or ring offers every size, its Default the
     // 20 or 24 the panel draws there.
@@ -17127,11 +17127,11 @@ function maybeFillTitleFromSensor(tab) {
   // stored Tile::sensor_display_mode (sensor_look.h). Layout 0 value,
   // 1 graph, 2 bar, 3 ring, 4 the old gauge; Form 0 fill or line, 1 stripes;
   // Orientation 0 horizontal, 1 upright; Ring 0 open, 1 closed; Value 0 in
-  // the head, 1 inside the ring.
-  const SENSOR_LAYOUT_FIELDS = ['sensor_layout', 'sensor_form', 'sensor_orientation', 'sensor_ring', 'sensor_place'];
+  // the head, 1 inside the ring; Range (the graph's) 0 the last 24 h, 1 today.
+  const SENSOR_LAYOUT_FIELDS = ['sensor_layout', 'sensor_form', 'sensor_orientation', 'sensor_ring', 'sensor_place', 'sensor_span'];
 
   function sensorModeFromChoices(c) {
-    if (c.layout === 1) return 2;
+    if (c.layout === 1) return c.span ? 15 : 2;
     if (c.layout === 4) return 1;
     if (c.layout === 2) return 3 + (c.form ? 2 : 0) + (c.orientation ? 1 : 0);
     if (c.layout === 3) {
@@ -17143,9 +17143,10 @@ function maybeFillTitleFromSensor(tab) {
 
   function sensorChoicesFromMode(mode) {
     mode = Number(mode) || 0;
-    const c = {layout: 0, form: 0, orientation: 0, ring: 0, place: 1};
+    const c = {layout: 0, form: 0, orientation: 0, ring: 0, place: 1, span: 0};
     if (mode === 1) c.layout = 4;
     else if (mode === 2) c.layout = 1;
+    else if (mode === 15) Object.assign(c, {layout: 1, span: 1});
     else if (mode >= 3 && mode <= 6) Object.assign(c, {layout: 2, form: mode >= 5 ? 1 : 0, orientation: (mode - 3) % 2});
     else if (mode >= 7 && mode <= 10) Object.assign(c, {layout: 3, form: mode >= 9 ? 1 : 0, place: (mode - 7) % 2});
     else if (mode === 11 || mode === 12) Object.assign(c, {layout: 3, ring: 1, form: mode - 11, place: 1});
@@ -17158,7 +17159,7 @@ function maybeFillTitleFromSensor(tab) {
   function setSensorLayoutChoices(tab, mode, gauge) {
     const c = sensorChoicesFromMode(mode);
     const values = {sensor_layout: c.layout, sensor_form: c.form, sensor_orientation: c.orientation,
-      sensor_ring: c.ring, sensor_place: c.place};
+      sensor_ring: c.ring, sensor_place: c.place, sensor_span: c.span};
     for (const field of SENSOR_LAYOUT_FIELDS) {
       const select = document.getElementById(tab + '_' + field);
       if (select) select.value = String(values[field]);
@@ -17172,7 +17173,8 @@ function maybeFillTitleFromSensor(tab) {
   function applySensorLayoutChoices(tab) {
     const read = field => Number(document.getElementById(tab + '_' + field)?.value || 0);
     const mode = String(sensorModeFromChoices({layout: read('sensor_layout'), form: read('sensor_form'),
-      orientation: read('sensor_orientation'), ring: read('sensor_ring'), place: read('sensor_place')}));
+      orientation: read('sensor_orientation'), ring: read('sensor_ring'), place: read('sensor_place'),
+      span: read('sensor_span')}));
     const select = document.getElementById(tab + '_sensor_display_mode');
     if (select && String(select.value) !== mode) {
       select.value = mode;
@@ -17200,7 +17202,8 @@ function maybeFillTitleFromSensor(tab) {
       if (label) label.classList.toggle('hidden', !shown);
       document.getElementById(prefix + '_' + field + '_choices')?.classList.toggle('hidden', !shown);
     };
-    const bar = c.layout === 2, ring = c.layout === 3, gauge = c.layout === 4;
+    const graph = c.layout === 1, bar = c.layout === 2, ring = c.layout === 3, gauge = c.layout === 4;
+    row('sensor_span', graph);
     row('sensor_form', bar || ring);
     row('sensor_orientation', bar);
     row('sensor_ring', ring);
@@ -18789,7 +18792,7 @@ function maybeFillTitleFromSwitch(tab) {
     'cover_value_font', 'lock_value_font', 'alarm_value_font', 'fan_value_font', 'vacuum_value_font', 'vacuum_layout',
     'camera_source', 'camera_display', 'camera_fit',
     'camera_head', 'camera_tap', 'switch_orientation', 'fan_orientation', 'sensor_layout', 'sensor_form',
-    'sensor_orientation', 'sensor_ring', 'sensor_place', 'sensor_value_font', 'sensor_popup_open_mode',
+    'sensor_orientation', 'sensor_ring', 'sensor_place', 'sensor_span', 'sensor_value_font', 'sensor_popup_open_mode',
     'energy_value_font', 'energy_display_mode', 'energy_popup_open_mode'];
 
   function syncSwitchChoices(tab) {
