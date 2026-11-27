@@ -1,4 +1,5 @@
 #include "src/types/calendar/calendar_store.h"
+#include "src/network/bridge/map_value.h"
 #include "src/web/server/web_admin.h"
 #include "src/web/server/auth/web_admin_auth.h"
 #include "src/core/text/title_text.h"
@@ -82,6 +83,8 @@ void appendKeyValueMapJson(String& out, const String& map) {
 
     key.trim();
     value.trim();
+    // A value's kept line breaks (map_value.h) as line breaks.
+    map_value::decode(value);
 
     if (key.length() > 0 && value.length() > 0) {
       if (!first) out += ",";

@@ -1,6 +1,7 @@
 #include "src/types/value/value_control.h"
 #include "src/core/power/battery_state.h"
 #include "src/network/bridge/ha_bridge_config.h"
+#include "src/network/bridge/map_value.h"
 
 #include <ArduinoJson.h>
 #include <Preferences.h>
@@ -1313,6 +1314,8 @@ static void parseSensorMetaSection(const String& body, String& units,
     }
     String value;
     if (extractStringField(object, "value", value)) {
+      // Its line breaks stay inside its entry (map_value.h).
+      map_value::encode(value);
       if (values.length()) values += '\n';
       values += entity + "=" + value;
     }
@@ -1747,8 +1750,10 @@ static void rebuildIndexFromBlob(const String& text, HaEntityKeyMap& out) {
       if (lhs_end > lhs_start) {
         // Build PSRAM strings directly from the blob buffer without temporary
         // Arduino String copies in internal heap.
-        out.emplace(PsString(buf + lhs_start, static_cast<size_t>(lhs_end - lhs_start)),
-                    PsString(buf + rhs_start, static_cast<size_t>(rhs_end - rhs_start)));
+        // A value's kept line breaks become line breaks again (map_value.h).
+        PsString value(buf + rhs_start, static_cast<size_t>(rhs_end - rhs_start));
+        map_value::decode(value);
+        out.emplace(PsString(buf + lhs_start, static_cast<size_t>(lhs_end - lhs_start)), std::move(value));
       }
     }
     line_start = line_end + 1;
@@ -1847,7 +1852,11 @@ void HaBridgeConfig::materializeValuesBlob() const {
     if (blob.length()) blob += '\n';
     blob.concat(kv.first.c_str(), kv.first.size());
     blob += '=';
-    blob.concat(kv.second.c_str(), kv.second.size());
+    // A value's line breaks stay inside its entry (map_value.h).
+    String value;
+    value.concat(kv.second.c_str(), kv.second.size());
+    map_value::encode(value);
+    blob += value;
   }
   // The global configuration object is never const; only get() is.
   const_cast<HaBridgeConfig*>(this)->data.sensor_values_map = std::move(blob);
