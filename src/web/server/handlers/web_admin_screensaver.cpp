@@ -119,6 +119,6 @@ void WebAdminServer::handleGetScreensaverWallpaper() {
     return;
   }
   server.sendHeader("Cache-Control", "no-store");
-  server.streamFile(file, "image/jpeg");
+  sendFile(server, file, "image/jpeg");
   file.close();
 }

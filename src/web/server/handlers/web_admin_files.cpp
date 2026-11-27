@@ -463,7 +463,7 @@ void WebAdminServer::handleFileManagerDownload() {
   filename.replace("\"", "_");
   server.sendHeader("Content-Disposition", "attachment; filename=\"" + filename + "\"");
   server.sendHeader("Cache-Control", "no-store");
-  server.streamFile(file, fileManagerContentType(path));
+  sendFile(server, file, fileManagerContentType(path));
   file.close();
 }
 

@@ -573,7 +573,7 @@
       "minimumRevision": 1,
       "maximumRevision": 199,
       "rxVariant": "repo-a8204",
-      "elfFlags": "",
+      "elfFlags": "-Wl,--wrap=sdmmc_read_sectors",
       "publish": false
     }
   ]

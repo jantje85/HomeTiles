@@ -33,6 +33,13 @@ void appendJsonEscaped(String& out, const String& value);
 
 void sendJsonError(WebServer& server, int code, const String& error);
 
+// Sends `file` as a 200 response with `contentType`, like
+// WebServer::streamFile, but stops at a failed read or send instead of
+// retrying it forever (file_send.h) and then closes the connection. Headers
+// set before the call (Content-Disposition, Cache-Control) are kept. Returns
+// false when the response is incomplete.
+bool sendFile(WebServer& server, fs::File& file, const String& contentType);
+
 // Every caller restarts because the user or an update asked for it (OTA,
 // restart, new Bridge address): a camera stream running meanwhile is no
 // reason for the slow camera transport after the restart.

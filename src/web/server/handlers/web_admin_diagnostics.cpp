@@ -392,7 +392,7 @@ void WebAdminServer::handleDownloadScreenshot() {
   filename += "-ui-screenshot.jpg";
   server.sendHeader("Content-Disposition", "attachment; filename=\"" + filename + "\"");
   server.sendHeader("Cache-Control", "no-store");
-  server.streamFile(file, "image/jpeg");
+  sendFile(server, file, "image/jpeg");
   file.close();
 }
 
@@ -463,7 +463,7 @@ void WebAdminServer::handleCrashLogDownload() {
   server.sendHeader("Content-Disposition",
                     "attachment; filename=\"crashlog.txt\"");
   server.sendHeader("Cache-Control", "no-store");
-  server.streamFile(file, "text/plain");
+  sendFile(server, file, "text/plain");
   file.close();
 }
 
