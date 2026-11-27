@@ -23,12 +23,13 @@ const policies = [
   // Lock, Alarm panel, Fan (24-26) and Vacuum (29) store their entity and popup gesture
   // like the Cover and read their own detail state (not the cached payload).
   // The Scene tile (2) stores the scene, script or button id it runs.
-  ['entityTileStoresSensorEntity', [1, 2, 5, 12, 14, 15, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 29]],
+  // The Energy summary (200, a fork-only id) stores its entity and follows its state.
+  ['entityTileStoresSensorEntity', [1, 2, 5, 12, 14, 15, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 29, 200]],
   ['tileTypeUsesCachedEntityState', [1, 5, 12, 14, 15, 17, 19, 20, 21, 22, 23]],
   ['tileTypeStoresPopupMode', [1, 5, 12, 14, 17, 19, 20, 21, 22, 23, 24, 25, 26, 27, 29]],
   ['tileTypeStoresPopupModeDirectly', [1, 12, 14, 17, 19, 20, 21, 22, 23, 24, 25, 26, 27, 29]],
-  ['tileTypeHasDynamicMqttRoute', [1, 5, 12, 15, 17, 19, 20, 21, 22, 23, 24, 25, 26, 29]],
-  ['tileTypeSubscribesDynamicState', [1, 5, 14, 15, 17, 19, 20, 21, 22, 23, 24, 25, 26, 29]],
+  ['tileTypeHasDynamicMqttRoute', [1, 5, 12, 15, 17, 19, 20, 21, 22, 23, 24, 25, 26, 29, 200]],
+  ['tileTypeSubscribesDynamicState', [1, 5, 14, 15, 17, 19, 20, 21, 22, 23, 24, 25, 26, 29, 200]],
   ['tileTypeSubscribesScreensaverState', [1, 5, 14, 15, 19, 20, 21, 22, 23]],
   ['tileTypeAllowedInScreensaver', [0, 1, 2, 5, 14, 15, 19, 20, 21, 22, 23]],
   ['tileTypeRefreshesEntityIcon', [1, 2, 5, 14, 15, 17, 19, 20, 21, 22, 23]],
@@ -103,14 +104,15 @@ uint8_t packedPopup(const Tile& in) {
   return out.popup_open_mode;
 }
 ${policies.map(([name, ids], index) =>
-  `constexpr uint32_t expected${index} = ${ids.reduce((mask, id) => mask + 2 ** id, 0)}u;
+  `constexpr uint32_t expected${index} = ${ids.filter(id => id < 32).reduce((mask, id) => mask + 2 ** id, 0)}u;
+static bool has${index}(unsigned raw) { return (raw < 32 && (expected${index} & (uint32_t{1} << raw)))${ids.filter(id => id >= 32).map(id => ` || raw == ${id}`).join('')}; }
 static_assert(${name}(static_cast<TileType>(${ids[0]})), "Policy must remain constexpr");`
 ).join('\n')}
 int main() {
   for (unsigned raw = 0; raw < 256; ++raw) {
     const auto type = static_cast<TileType>(raw);
     ${policies.map(([name], index) =>
-      `assert(${name}(type) == (raw < 32 && (expected${index} & (uint32_t{1} << raw))));`
+      `assert(${name}(type) == has${index}(raw));`
     ).join('\n')}
     const bool direct = raw < 32 && (expected4 & (uint32_t{1} << raw));
     const bool stored = raw < 32 && (expected3 & (uint32_t{1} << raw));

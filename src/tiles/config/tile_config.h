@@ -402,9 +402,10 @@ static constexpr size_t kFlowEntityLinesMax = 12;
 
 // The types that keep Tile::flow_entities. A Camera tile's record is its list
 // of entries (types/camera/camera_entries.h); a Sensor's is its forecast
-// entity (ui/popups/sensor/sensor_forecast.h).
+// entity (ui/popups/sensor/sensor_forecast.h); an Energy summary's is the
+// Energy source its tap opens (types/energy_summary, never subscribed).
 static constexpr bool tileKeepsFlowEntities(int type) {
-  return type == TILE_POWER_FLOW || type == TILE_VACUUM || type == TILE_CAMERA || type == TILE_SENSOR;
+  return type == TILE_POWER_FLOW || type == TILE_VACUUM || type == TILE_CAMERA || type == TILE_SENSOR || type == TILE_ENERGY_SUMMARY;
 }
 
 static inline void normalizeFlowEntities(Tile& tile) {
@@ -421,6 +422,21 @@ static inline void normalizeFlowEntities(Tile& tile) {
     String line;
     for (const char* c = tile.flow_entities.c_str(); *c && *c != '\n'; ++c) line += *c;
     tile.flow_entities = normalizeWeatherSensorEntity(line);
+    return;
+  }
+  if (tile.type == TILE_ENERGY_SUMMARY) {
+    // Its cost history source: the first line, trimmed, a Bridge energy id
+    // (no domain) or an entity; empty takes the Bridge's net grid cost
+    // (import cost minus export compensation of the Energy dashboard's grid).
+    const char* text = tile.flow_entities.c_str();
+    size_t end = 0;
+    while (text[end] && text[end] != '\n') ++end;
+    size_t begin = 0;
+    while (begin < end && (text[begin] == ' ' || text[begin] == '\t')) ++begin;
+    while (end > begin && (text[end - 1] == ' ' || text[end - 1] == '\t' || text[end - 1] == '\r')) --end;
+    String source;
+    for (size_t i = begin; i < end && i - begin < kWeatherSensorEntityMax; ++i) source += text[i];
+    tile.flow_entities = source.length() ? source : String("grid_total_cost");
     return;
   }
   if (tile.type == TILE_VACUUM) {

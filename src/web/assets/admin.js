@@ -6939,6 +6939,14 @@ async function saveGestureEdge(select) {
       safeH = clampHalf(safeH, minH, Math.min(MEDIA_TILE_MAX_SPAN, rows), minH);
       safeCol = Math.min(safeCol, cols - safeW);
       safeRow = Math.min(safeRow, rows - safeH);
+    } else if (Number(typeValue) === 200) {
+      // The Energy summary: at least 4x2 (minimumTileSize).
+      const minW = Math.min(4, cols);
+      const minH = Math.min(2, rows);
+      safeW = Math.max(minW, safeW);
+      safeH = Math.max(minH, safeH);
+      safeCol = Math.min(safeCol, cols - safeW);
+      safeRow = Math.min(safeRow, rows - safeH);
     } else {
       // Keep at least a whole cell wide (and a whole row high unless the type
       // allows half a row), so clamping at the grid edge never yields 0.5.
@@ -7130,6 +7138,10 @@ async function saveGestureEdge(select) {
     if (Number(type) === MEDIA_TILE_TYPE) return [Math.min(MEDIA_TILE_MIN_SPAN, placeCols()), Math.min(MEDIA_TILE_MIN_SPAN, placeRows())];
     // The Power flow needs room for its four nodes (types/power_flow).
     if (Number(type) === 28) return [Math.min(2, placeCols()), Math.min(2, placeRows())];
+    // The Energy summary (200, types/energy_summary) needs 4x2 for its three
+    // columns wherever a size is chosen (also drag-resize.js and
+    // type-selection.js; final review 2026-11-27).
+    if (Number(type) === 200) return [Math.min(4, placeCols()), Math.min(2, placeRows())];
     return [1, supportsHalfSize(type) ? 0.5 : 1];
   }
 
@@ -8082,6 +8094,13 @@ async function saveGestureEdge(select) {
         scheduleAutoSave(tab);
       });
     }
+    // Energy summary: its entity, the tap's Energy source and the card
+    // (types/energy_summary).
+    for (const field of ['energy_summary_entity', 'energy_summary_cost_source', 'energy_summary_show_card']) {
+      bindLive(document.getElementById(prefix + '_' + field), 'change', field, () => {
+        updateTilePreview(tab); updateDraft(tab); scheduleAutoSave(tab);
+      });
+    }
     // Power flow: the node sensors and the options (types/power_flow).
     for (const field of ['flow_pv_entity', 'flow_grid_entity', 'flow_battery_entity', 'flow_battery_charge_entity',
                          'flow_home_entity', 'flow_header', 'flow_card', 'flow_grid_invert', 'flow_battery_invert']) {
@@ -8919,15 +8938,19 @@ async function saveGestureEdge(select) {
     const typeEl = document.getElementById(prefix + '_tile_type');
     let typeValue = typeEl ? typeEl.value : '0';
     const mediaType = Number(typeValue) === MEDIA_TILE_TYPE;
+    // The Energy summary (200) keeps at least 4x2 (layout.js minimumTileSize).
+    const summaryType = Number(typeValue) === 200;
     const spanWEl = document.getElementById(prefix + '_tile_span_w');
     const spanHEl = document.getElementById(prefix + '_tile_span_h');
     if (spanWEl) {
-      spanWEl.min = String(mediaType ? Math.min(MEDIA_TILE_MIN_SPAN, placeCols(tab)) : 1);
+      spanWEl.min = String(mediaType ? Math.min(MEDIA_TILE_MIN_SPAN, placeCols(tab))
+        : summaryType ? Math.min(4, placeCols(tab)) : 1);
       spanWEl.max = String(mediaType ? Math.min(MEDIA_TILE_MAX_SPAN, placeCols(tab)) : placeCols(tab));
     }
     if (spanHEl) {
       const availableRows = placeRows(tab) - firstAllowedGridRow(tab);
-      spanHEl.min = String(mediaType ? Math.min(MEDIA_TILE_MIN_SPAN, availableRows) : 1);
+      spanHEl.min = String(mediaType ? Math.min(MEDIA_TILE_MIN_SPAN, availableRows)
+        : summaryType ? Math.min(2, availableRows) : 1);
       spanHEl.max = String(mediaType
         ? Math.min(MEDIA_TILE_MAX_SPAN, availableRows)
         : placeRows(tab));
@@ -10400,6 +10423,10 @@ async function saveGestureEdge(select) {
       }
       // The bars below the header (2), also on the screensaver.
       fd.append('sensor_display_mode', Number(tile.sensor_display_mode) === 2 ? '2' : '0');
+    } else if (safeType === 200) {
+      fd.append('energy_summary_entity', tile.sensor_entity || '');
+      fd.append('energy_summary_cost_source', tile.energy_summary_cost_source || tile.flow_entities || '');
+      fd.append('energy_summary_show_card', Number(tile.sensor_display_mode) === 1 ? '0' : '1');
     } else if (safeType === 28) {
       fd.append('flow_entities', tile.flow_entities || '');
       const bits = Number(tile.key_code) || 0;
@@ -12398,12 +12425,16 @@ async function saveGestureEdge(select) {
       ? tiles[currentTileIndex] : null;
     const typeValue = document.getElementById(tab + '_tile_type')?.value ?? tile?.type ?? 0;
     const isMedia = Number(typeValue) === MEDIA_TILE_TYPE;
-    const minW = isMedia ? Math.min(MEDIA_TILE_MIN_SPAN, placeCols(tab)) : 1;
+    // The Energy summary (200) keeps at least 4x2 (layout.js minimumTileSize).
+    const isSummary = Number(typeValue) === 200;
+    const minW = isMedia ? Math.min(MEDIA_TILE_MIN_SPAN, placeCols(tab))
+      : isSummary ? Math.min(4, placeCols(tab)) : 1;
     const unit = 0.5;
     const snap = clampHalf;
     const rawCell = getRawGridCellFromPointer(tab, clientX, clientY, unit);
     if (!rawCell) return null;
-    const minH = isMedia ? Math.min(MEDIA_TILE_MIN_SPAN, placeRows(tab)) : (supportsHalfSize(typeValue) ? 0.5 : 1);
+    const minH = isMedia ? Math.min(MEDIA_TILE_MIN_SPAN, placeRows(tab))
+      : isSummary ? Math.min(2, placeRows(tab)) : (supportsHalfSize(typeValue) ? 0.5 : 1);
     const maxW = isMedia
       ? Math.min(MEDIA_TILE_MAX_SPAN, placeCols(tab) - layout.col)
       : placeCols(tab) - layout.col;
@@ -17928,6 +17959,41 @@ function maybeFillTitleFromEnergy(tab) {
       width.toFixed(2) + 'px;height:' + height.toFixed(2) + 'px;transform:scale(' + scale + ');transform-origin:0 0;' +
       'pointer-events:none"><svg width="' + width.toFixed(2) + '" height="' + height.toFixed(2) +
       '" style="position:absolute;left:0;top:0">' + svg + '</svg>' + html + '</div>');
+  }
+  // Energy summary tile (types/energy_summary): today's energy and costs from
+  // one Home Assistant entity, its tap opening an Energy source per day.
+  const ENERGY_SUMMARY_DEFAULT_COST_SOURCE = 'grid_total_cost';
+
+  function loadEnergySummaryFields(tab, data) {
+    const entityEl = document.getElementById(tab + '_energy_summary_entity');
+    if (entityEl) entityEl.value = data?.sensor_entity || data?.energy_summary_entity || '';
+    const costEl = document.getElementById(tab + '_energy_summary_cost_source');
+    if (costEl) costEl.value = data?.energy_summary_cost_source || data?.flow_entities || ENERGY_SUMMARY_DEFAULT_COST_SOURCE;
+    const cardEl = document.getElementById(tab + '_energy_summary_show_card');
+    if (cardEl) {
+      cardEl.checked = data && Object.prototype.hasOwnProperty.call(data, 'energy_summary_show_card')
+        ? data.energy_summary_show_card !== false && data.energy_summary_show_card !== '0'
+        : Number(data?.sensor_display_mode) !== 1;
+    }
+  }
+
+  function saveEnergySummaryFields(tab, formData) {
+    const entity = document.getElementById(tab + '_energy_summary_entity')?.value || '';
+    formData.append('energy_summary_entity', entity);
+    formData.append('sensor_entity', entity);
+    formData.append('energy_summary_cost_source',
+      document.getElementById(tab + '_energy_summary_cost_source')?.value || ENERGY_SUMMARY_DEFAULT_COST_SOURCE);
+    formData.append('energy_summary_show_card',
+      document.getElementById(tab + '_energy_summary_show_card')?.checked === false ? '0' : '1');
+  }
+
+  function resetEnergySummaryFields(tab) {
+    const entityEl = document.getElementById(tab + '_energy_summary_entity');
+    if (entityEl) entityEl.value = '';
+    const costEl = document.getElementById(tab + '_energy_summary_cost_source');
+    if (costEl) costEl.value = ENERGY_SUMMARY_DEFAULT_COST_SOURCE;
+    const cardEl = document.getElementById(tab + '_energy_summary_show_card');
+    if (cardEl) cardEl.checked = true;
   }
 // Generated by tools/generate-weather-icon-fonts.mjs from
 // tools/weather-icons/parts.mjs. Do not edit by hand.

@@ -208,6 +208,14 @@ Tap a node to open its sensor's popup.
 
 **Rules:** on this tile the rules color the battery node by the battery's charge in percent (the battery charge sensor). Set a color bar, for example red up to 12 %, amber up to 18 %, yellow up to 30 % and teal from 30 %. The battery stays pink while it charges; without rules, with the rules off, or while the charge is unknown it is teal. The header icon, the other nodes, and the lines keep their colors.
 
+### Energy Summary
+
+Shows today's energy and costs in three columns: where the energy **came from** (solar, battery, grid), where it **went** (house, heat pump, battery, grid sold), each with a bar for its share of the column and a total, and the **cost today** (net cost large, then bought and sold with their kWh, the price paid per kWh against the market average, and what solar and battery saved). The tile needs at least 4 x 2 cells.
+
+One Home Assistant entity holds all figures in its state, built by a template, for example `v1|17.67,15.76,19.94|14.01,18,15.9,5.45|6.88,1.01,0.3301,5.40`: solar, battery and grid in kWh; house, heat pump, battery and grid sold in kWh; then bought and sold in EUR, the market price in EUR/kWh and the saving in EUR. An empty field shows a dash; a state in any other form shows the whole tile as unavailable.
+
+**Cost history:** a tap opens the Energy popup of an Energy dashboard source on **Month**, a bar per day. The default `grid_total_cost` is the net cost of the dashboard's grid (bought minus sold). **Show card** draws the tile's card behind the columns.
+
 ### Switch
 
 Toggles a compatible entity and reflects its state. Choose the entity, **Layout**, and popup trigger.

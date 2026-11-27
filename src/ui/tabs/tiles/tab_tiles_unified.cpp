@@ -24,6 +24,7 @@
 #include "src/types/energy/energy_data.h"
 #include "src/types/power_flow/flow_updates.h"
 #include "src/types/power_flow/renderer.h"
+#include "src/types/energy_summary/renderer.h"
 #include "src/types/media/artwork_payload.h"
 #include "src/web/server/web_admin.h"
 #include "src/tiles/icons/mdi_icons.h"
@@ -2923,6 +2924,8 @@ void tiles_update_sensor_by_entity(GridType grid_type, const char* entity_id, co
     const String unit = haBridgeConfig.findSensorUnit(entity_id);
     queue_sensor_popup_value(entity_id, value, unit.length() ? unit.c_str() : nullptr);
   }
+  // Energy summary tiles redraw from the cache in the loop as well.
+  if (grid_type == GridType::TAB0) energy_summary_entity_changed(entity_id);
   // Previously, returning immediately during sleep cached only the latest
   // state and left UI queues empty. Waking then required a special
   // catch-up in tiles_refresh_visible_from_cache(), which could omit tile

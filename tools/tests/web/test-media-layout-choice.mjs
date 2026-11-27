@@ -61,7 +61,12 @@ const declared = [...structBody.matchAll(/const char\* (\w+);/g)].map(match => m
 // Sensor's forecast entity texts (2026-11-26).
 const after = ['week_start_label', 'settings_system', 'tile_rules_power_flow_hint', 'sensor_tap_opens',
   'sensor_tap_own_popup', 'sensor_tap_opens_hint', 'weather_view_by_hour', 'sensor_forecast_entity',
-  'sensor_forecast_none', 'sensor_forecast_entity_hint'];
+  'sensor_forecast_none', 'sensor_forecast_entity_hint', 'tile_type_energy_summary', 'energy_summary_entity_hint',
+  'energy_summary_cost_source', 'energy_summary_came_from', 'energy_summary_went_to', 'energy_summary_cost_today',
+  'energy_summary_net_cost', 'energy_summary_total', 'energy_summary_solar', 'energy_summary_battery',
+  'energy_summary_grid', 'energy_summary_house', 'energy_summary_heat_pump', 'energy_summary_grid_sold',
+  'energy_summary_bought', 'energy_summary_sold', 'energy_summary_paid_per_kwh', 'energy_summary_market',
+  'energy_summary_saved'];
 assert.deepEqual(declared.slice(-fields.length - after.length, -after.length), fields, 'the media texts end the Strings schema');
 assert.deepEqual(declared.slice(-after.length), after);
 const i18n = read('src/core/i18n/i18n.cpp');

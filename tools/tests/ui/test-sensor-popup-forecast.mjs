@@ -165,7 +165,7 @@ assert.match(tilesJson, /\\"sensor_forecast_entity\\":/);
 
 // Texts in all 8 languages (positional, after the "By hour" text): the
 // field, its empty choice and its hint.
-assert.match(i18nHeader, /const char\* weather_view_by_hour;\s*(\/\/[^\n]*\n\s*)*const char\* sensor_forecast_entity;\s*const char\* sensor_forecast_none;\s*const char\* sensor_forecast_entity_hint;\s*\};/);
+assert.match(i18nHeader, /const char\* weather_view_by_hour;\s*(\/\/[^\n]*\n\s*)*const char\* sensor_forecast_entity;\s*const char\* sensor_forecast_none;\s*const char\* sensor_forecast_entity_hint;/);
 for (const [byHour, label] of [["Stündlich", "Prognose-Entität"], ["By hour", "Forecast entity"],
                                ["Par heure", "Entité de prévision"], ["Godzinowo", "Encja prognozy"],
                                ["Po hodinách", "Entita předpovědi"], ["Por horas", "Entidad de previsión"],

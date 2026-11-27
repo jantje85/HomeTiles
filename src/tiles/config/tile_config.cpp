@@ -3020,7 +3020,10 @@ bool TileConfig::loadFolderGridEntitiesOnly(uint16_t folder_id, TileEntitySlot* 
       out[i].sensor_entity = full.tiles[i].sensor_entity;
       out[i].rule_entity = tileIconSourceEntity(full.tiles[i].type, full.tiles[i].icon_colors);
       const String sensors = weatherSensorsRecord(full.tiles[i]);
-      out[i].extra_entities = tileKeepsFlowEntities(full.tiles[i].type) ? full.tiles[i].flow_entities : sensors;
+      // An Energy summary's record names a Bridge energy source, no entity.
+      out[i].extra_entities = tileKeepsFlowEntities(full.tiles[i].type) && full.tiles[i].type != TILE_ENERGY_SUMMARY
+                                  ? full.tiles[i].flow_entities
+                                  : sensors;
     }
     return true;
   }
@@ -3061,9 +3064,10 @@ bool TileConfig::loadFolderGridEntitiesOnly(uint16_t folder_id, TileEntitySlot* 
     applyWeatherSensorsRecord(sensors, record);
     out[i].extra_entities = weatherSensorsRecord(sensors);
   }
-  // Power flow nodes and a Vacuum's chosen map too, one entity per line.
+  // Power flow nodes and a Vacuum's chosen map too, one entity per line
+  // (an Energy summary's record names a Bridge energy source, no entity).
   for (size_t i = 0; i < TILES_PER_GRID; ++i) {
-    if (!tileKeepsFlowEntities(out[i].type)) continue;
+    if (!tileKeepsFlowEntities(out[i].type) || out[i].type == TILE_ENERGY_SUMMARY) continue;
     Tile flow;
     flow.type = out[i].type;
     if (!readFlowEntitiesSd(folder_id, i, flow.flow_entities)) continue;

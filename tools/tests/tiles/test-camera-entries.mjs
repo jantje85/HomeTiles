@@ -136,7 +136,7 @@ if (lines) {
 
 // ---- Where it goes: persistence, declaration, popup, tile ----
 const config = readRepoFile('src/tiles/config/tile_config.h');
-assert.match(config, /type == TILE_POWER_FLOW \|\| type == TILE_VACUUM \|\| type == TILE_CAMERA \|\| type == TILE_SENSOR;/, 'Through the existing sidecar');
+assert.match(config, /type == TILE_POWER_FLOW \|\| type == TILE_VACUUM \|\| type == TILE_CAMERA \|\| type == TILE_SENSOR \|\| type == TILE_ENERGY_SUMMARY;/, 'Through the existing sidecar');
 assert.match(config, /tile\.flow_entities = camera_entries::normalize\(tile\.flow_entities\.c_str\(\)\)\.c_str\(\);/);
 assert.match(readRepoFile('src/tiles/config/tile_config.cpp'), /kFlowEntityRecordMax = camera_entries::kMaxRecord;/);
 const handler = readRepoFile('src/types/camera/web_handler.cpp');

@@ -12,6 +12,10 @@ struct EnergyPopupInit {
   uint32_t bg_color = 0;
   // Header icon color: the tile icon's color for the state at opening.
   uint32_t icon_color = 0xFFFFFF;
+  // The period the popup opens on: "" or "day" (Today, the stock Energy
+  // tiles), "week", "month" or "year". The Energy summary tile opens its net
+  // cost on "month", a bar per day.
+  String start_period;
 };
 
 void show_energy_popup(const EnergyPopupInit& init);

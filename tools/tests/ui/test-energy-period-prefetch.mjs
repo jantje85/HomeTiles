@@ -25,7 +25,10 @@ assert.match(fn('queue_hidden_after_frame'), /for \(const EnergyChartView& view 
   'opening fills the hidden charts from the cache after the content frame');
 assert.equal((popup.match(/queue_hidden_after_frame\(g_energy_popup_ctx\);/g) || []).length, 2,
   'both opening paths prepare the hidden charts');
-assert.equal((popup.match(/energy_request_period\("day", true\);/g) || []).length, 2, 'both opening paths ask for today');
+// Both opening paths ask for the period the popup opens on (Today for the
+// Energy tile, Month for the Energy summary's cost history).
+assert.equal((popup.match(/energy_request_period\(period_name\(g_energy_popup_ctx->shown_period\), true\);/g) || []).length, 2,
+  'both opening paths ask for the period they open on');
 
 // Background loading: one at a time, once per opening.
 const prefetch = fn('prefetch_next_period');

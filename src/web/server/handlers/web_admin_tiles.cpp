@@ -534,6 +534,13 @@ void WebAdminServer::handleGetTiles() {
       appendJsonEscaped(out, tile.flow_entities);
       out += "\"";
     }
+    if (tile.type == TILE_ENERGY_SUMMARY) {
+      // The tap's Energy source (flow_entities) and Show card (display mode 1 = off).
+      out += ",\"energy_summary_cost_source\":\"";
+      appendJsonEscaped(out, tile.flow_entities);
+      out += "\",\"energy_summary_show_card\":";
+      out += tile.sensor_display_mode == 1 ? "false" : "true";
+    }
     if (tile.type == TILE_VACUUM) {
       out += ",\"vacuum_map\":\"";
       appendJsonEscaped(out, tile.flow_entities);

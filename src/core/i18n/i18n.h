@@ -926,6 +926,27 @@ struct Strings {
   const char* sensor_forecast_entity;
   const char* sensor_forecast_none;
   const char* sensor_forecast_entity_hint;
+  // Energy summary tile (types/energy_summary): its type name, entity hint,
+  // cost history setting and the texts it draws.
+  const char* tile_type_energy_summary;
+  const char* energy_summary_entity_hint;
+  const char* energy_summary_cost_source;
+  const char* energy_summary_came_from;
+  const char* energy_summary_went_to;
+  const char* energy_summary_cost_today;
+  const char* energy_summary_net_cost;
+  const char* energy_summary_total;
+  const char* energy_summary_solar;
+  const char* energy_summary_battery;
+  const char* energy_summary_grid;
+  const char* energy_summary_house;
+  const char* energy_summary_heat_pump;
+  const char* energy_summary_grid_sold;
+  const char* energy_summary_bought;
+  const char* energy_summary_sold;
+  const char* energy_summary_paid_per_kwh;
+  const char* energy_summary_market;
+  const char* energy_summary_saved;
 };
 
 // Locale-specific display rules and short runtime strings shared by

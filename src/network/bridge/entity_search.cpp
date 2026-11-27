@@ -69,6 +69,9 @@ const ListTile kListTiles[] = {
 };
 
 const char* listOfType(TileType type) {
+  // The Energy summary's packed state is a sensor (types/energy_summary); the
+  // table keeps one tile type per list.
+  if (type == TILE_ENERGY_SUMMARY) return "sensors";
   for (const ListTile& entry : kListTiles) {
     if (entry.type == type) return entry.list;
   }

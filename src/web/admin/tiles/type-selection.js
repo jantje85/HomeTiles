@@ -120,15 +120,19 @@
     const typeEl = document.getElementById(prefix + '_tile_type');
     let typeValue = typeEl ? typeEl.value : '0';
     const mediaType = Number(typeValue) === MEDIA_TILE_TYPE;
+    // The Energy summary (200) keeps at least 4x2 (layout.js minimumTileSize).
+    const summaryType = Number(typeValue) === 200;
     const spanWEl = document.getElementById(prefix + '_tile_span_w');
     const spanHEl = document.getElementById(prefix + '_tile_span_h');
     if (spanWEl) {
-      spanWEl.min = String(mediaType ? Math.min(MEDIA_TILE_MIN_SPAN, placeCols(tab)) : 1);
+      spanWEl.min = String(mediaType ? Math.min(MEDIA_TILE_MIN_SPAN, placeCols(tab))
+        : summaryType ? Math.min(4, placeCols(tab)) : 1);
       spanWEl.max = String(mediaType ? Math.min(MEDIA_TILE_MAX_SPAN, placeCols(tab)) : placeCols(tab));
     }
     if (spanHEl) {
       const availableRows = placeRows(tab) - firstAllowedGridRow(tab);
-      spanHEl.min = String(mediaType ? Math.min(MEDIA_TILE_MIN_SPAN, availableRows) : 1);
+      spanHEl.min = String(mediaType ? Math.min(MEDIA_TILE_MIN_SPAN, availableRows)
+        : summaryType ? Math.min(2, availableRows) : 1);
       spanHEl.max = String(mediaType
         ? Math.min(MEDIA_TILE_MAX_SPAN, availableRows)
         : placeRows(tab));

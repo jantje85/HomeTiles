@@ -1057,6 +1057,10 @@
       }
       // The bars below the header (2), also on the screensaver.
       fd.append('sensor_display_mode', Number(tile.sensor_display_mode) === 2 ? '2' : '0');
+    } else if (safeType === 200) {
+      fd.append('energy_summary_entity', tile.sensor_entity || '');
+      fd.append('energy_summary_cost_source', tile.energy_summary_cost_source || tile.flow_entities || '');
+      fd.append('energy_summary_show_card', Number(tile.sensor_display_mode) === 1 ? '0' : '1');
     } else if (safeType === 28) {
       fd.append('flow_entities', tile.flow_entities || '');
       const bits = Number(tile.key_code) || 0;

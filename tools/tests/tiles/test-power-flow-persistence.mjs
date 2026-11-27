@@ -32,7 +32,9 @@ assert(defs.some(f => f.name === 'TileConfig::deleteFolder' && f.source.includes
 assert(fn('gridSidecarsMatchStored').includes('readFlowEntitiesSd(folder_id, index, stored_flow)'));
 const slots = fn('TileConfig::loadFolderGridEntitiesOnly');
 assert(slots.includes('out[i].extra_entities = flow.flow_entities;'));
-assert(slots.includes('tileKeepsFlowEntities(full.tiles[i].type) ? full.tiles[i].flow_entities : sensors'));
+// An Energy summary's record names a Bridge energy source, never an entity to follow.
+assert(slots.includes('tileKeepsFlowEntities(full.tiles[i].type) && full.tiles[i].type != TILE_ENERGY_SUMMARY'));
+assert(slots.includes('if (!tileKeepsFlowEntities(out[i].type) || out[i].type == TILE_ENERGY_SUMMARY) continue;'));
 assert(fn('sidecarTextsFor').includes('g_flow_entity_sidecar_texts'));
 assert(fn('ensureSidecarIndexBuilt').includes('scanSidecarDir(kFlowEntityPathDir, g_flow_entity_sidecar_keys);'));
 assert(fnIn(header, 'tileContentEquals').includes('a.flow_entities == b.flow_entities'));
@@ -78,7 +80,7 @@ struct FS {bool exists(const String&p){return files.count(p)||directories.count(
  return {p,{},0,files.count(p)>0,false};
  }} filesystem;
 FS& storageFS(){return filesystem;}bool storageReady(){return ready;}
-constexpr size_t TILES_PER_GRID=4;enum TileType{TILE_EMPTY=0,TILE_SENSOR=1,TILE_WEATHER=12,TILE_CAMERA=18,TILE_POWER_FLOW=28,TILE_VACUUM=29};
+constexpr size_t TILES_PER_GRID=4;enum TileType{TILE_EMPTY=0,TILE_SENSOR=1,TILE_WEATHER=12,TILE_CAMERA=18,TILE_POWER_FLOW=28,TILE_VACUUM=29,TILE_ENERGY_SUMMARY=200};
 const char*kTitlePathDir="/_tile_titles",*kImagePathDir="/_tile_images",*kEntityPathDir="/_tile_entities",*kIconColorPathDir="/_tile_icon_colors",*kWeatherSensorPathDir="/_tile_weather_sensors",*kFlowEntityPathDir="/_tile_flow_entities";
 bool g_sidecar_index_built=false;std::vector<uint32_t> g_title_sidecar_keys,g_image_sidecar_keys,g_entity_sidecar_keys,g_icon_color_sidecar_keys,g_weather_sensor_sidecar_keys,g_flow_entity_sidecar_keys;
 using PsString=std::string;struct SidecarText{uint32_t key;PsString text;};using SidecarTexts=std::vector<SidecarText>;
@@ -116,6 +118,11 @@ int main(){
  // A Sensor keeps one line: its forecast entity (sensor_forecast.h).
  t=flow(" sensor.price_forecast \nsensor.x");t.type=TILE_SENSOR;normalizeFlowEntities(t);assert(t.flow_entities=="sensor.price_forecast");
  t=flow("no_domain");t.type=TILE_SENSOR;normalizeFlowEntities(t);assert(t.flow_entities.empty());
+ // An Energy summary keeps its cost history source: a Bridge energy id (no
+ // domain) or an entity, first line, default grid_total_cost.
+ t=flow(" grid_total_cost \nx");t.type=TILE_ENERGY_SUMMARY;normalizeFlowEntities(t);assert(t.flow_entities=="grid_total_cost");
+ t=flow("");t.type=TILE_ENERGY_SUMMARY;normalizeFlowEntities(t);assert(t.flow_entities=="grid_total_cost");
+ t=flow("sensor.p1_meter_energy_import_cost");t.type=TILE_ENERGY_SUMMARY;normalizeFlowEntities(t);assert(t.flow_entities=="sensor.p1_meter_energy_import_cost");
  // A Vacuum keeps one line: its chosen map, an image or camera entity.
  t=flow(" camera.robo_map \nsensor.x");t.type=TILE_VACUUM;normalizeFlowEntities(t);assert(t.flow_entities=="camera.robo_map");
  t=flow("image.floor_1");t.type=TILE_VACUUM;normalizeFlowEntities(t);assert(t.flow_entities=="image.floor_1");

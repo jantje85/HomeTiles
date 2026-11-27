@@ -472,6 +472,13 @@
         scheduleAutoSave(tab);
       });
     }
+    // Energy summary: its entity, the tap's Energy source and the card
+    // (types/energy_summary).
+    for (const field of ['energy_summary_entity', 'energy_summary_cost_source', 'energy_summary_show_card']) {
+      bindLive(document.getElementById(prefix + '_' + field), 'change', field, () => {
+        updateTilePreview(tab); updateDraft(tab); scheduleAutoSave(tab);
+      });
+    }
     // Power flow: the node sensors and the options (types/power_flow).
     for (const field of ['flow_pv_entity', 'flow_grid_entity', 'flow_battery_entity', 'flow_battery_charge_entity',
                          'flow_home_entity', 'flow_header', 'flow_card', 'flow_grid_invert', 'flow_battery_invert']) {

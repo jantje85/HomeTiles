@@ -201,6 +201,14 @@
       safeH = clampHalf(safeH, minH, Math.min(MEDIA_TILE_MAX_SPAN, rows), minH);
       safeCol = Math.min(safeCol, cols - safeW);
       safeRow = Math.min(safeRow, rows - safeH);
+    } else if (Number(typeValue) === 200) {
+      // The Energy summary: at least 4x2 (minimumTileSize).
+      const minW = Math.min(4, cols);
+      const minH = Math.min(2, rows);
+      safeW = Math.max(minW, safeW);
+      safeH = Math.max(minH, safeH);
+      safeCol = Math.min(safeCol, cols - safeW);
+      safeRow = Math.min(safeRow, rows - safeH);
     } else {
       // Keep at least a whole cell wide (and a whole row high unless the type
       // allows half a row), so clamping at the grid edge never yields 0.5.
@@ -392,6 +400,10 @@
     if (Number(type) === MEDIA_TILE_TYPE) return [Math.min(MEDIA_TILE_MIN_SPAN, placeCols()), Math.min(MEDIA_TILE_MIN_SPAN, placeRows())];
     // The Power flow needs room for its four nodes (types/power_flow).
     if (Number(type) === 28) return [Math.min(2, placeCols()), Math.min(2, placeRows())];
+    // The Energy summary (200, types/energy_summary) needs 4x2 for its three
+    // columns wherever a size is chosen (also drag-resize.js and
+    // type-selection.js; final review 2026-11-27).
+    if (Number(type) === 200) return [Math.min(4, placeCols()), Math.min(2, placeRows())];
     return [1, supportsHalfSize(type) ? 0.5 : 1];
   }
 

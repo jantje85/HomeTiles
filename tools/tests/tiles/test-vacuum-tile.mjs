@@ -15,7 +15,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
 const read = file => fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n?/g, '\n');
 
 // Persisted ID and policies.
-assert.match(read('src/types/tile_type.h'), /TILE_POWER_FLOW = 28,\n  TILE_VACUUM = 29\n/);
+assert.match(read('src/types/tile_type.h'), /TILE_POWER_FLOW = 28,\n  TILE_VACUUM = 29,\n/);
 assert.match(read('src/types/tile_type_policy.h'), /\|\| type == TILE_VACUUM;/);
 assert.match(read('src/tiles/config/tile_geometry.h'), /type == TILE_FAN \|\| type == TILE_VACUUM;/);
 assert.match(read('src/ui/navigation/view_navigation.cpp'), /case TILE_VACUUM: return true;/);
@@ -185,7 +185,7 @@ assert.ok(read('src/types/vacuum/vacuum_tile.cpp').includes('vacuum_map::unwant(
 assert.ok(read('src/ui/popups/vacuum/vacuum_popup.cpp').includes('if (show) vacuum_map::show_now(pop.map);'));
 assert.ok(map.includes('for (const Want& wish : g_wants) add(wish.entity, wish.edge, wish.every, wish.card);'));
 const config = read('src/tiles/config/tile_config.h');
-assert.match(config, /static constexpr bool tileKeepsFlowEntities\(int type\) \{\s*return type == TILE_POWER_FLOW \|\| type == TILE_VACUUM \|\| type == TILE_CAMERA \|\| type == TILE_SENSOR;/);
+assert.match(config, /static constexpr bool tileKeepsFlowEntities\(int type\) \{\s*return type == TILE_POWER_FLOW \|\| type == TILE_VACUUM \|\| type == TILE_CAMERA \|\| type == TILE_SENSOR \|\| type == TILE_ENERGY_SUMMARY;/);
 assert.ok(config.includes('tile.flow_entities = map.startsWith("image.") || map.startsWith("camera.") ? map : String();'));
 const configCpp = read('src/tiles/config/tile_config.cpp');
 assert.ok(!configCpp.includes('tile.type != TILE_POWER_FLOW || !readFlowEntitiesSd'), 'the sidecar is read for every type that keeps it');

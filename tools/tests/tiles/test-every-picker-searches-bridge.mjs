@@ -56,6 +56,11 @@ if (/tileTypeIsDeviceControl\(type\)/.test(stores)) ['TILE_LOCK', 'TILE_ALARM', 
 const listed = new Set(tileLists.values());
 for (const type of storing) {
   if (type === 'TILE_ENERGY') continue;
+  // The Energy summary declares its packed state as a sensor (listOfType).
+  if (type === 'TILE_ENERGY_SUMMARY') {
+    assert.match(search, /if \(type == TILE_ENERGY_SUMMARY\) return "sensors";/);
+    continue;
+  }
   assert.ok(listed.has(type), `${type} stores an entity and has a picker list`);
 }
 assert.ok(storing.has('TILE_SCENE'), 'the Scene tile keeps its entity id like every entity tile');

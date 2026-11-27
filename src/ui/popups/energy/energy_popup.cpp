@@ -1258,7 +1258,7 @@ void apply_init_to_context(EnergyPopupContext* ctx, const EnergyPopupInit& init,
   ctx->unit = init.unit;
   ctx->decimals = init.decimals > 6 ? 6 : init.decimals;
   ctx->bg_color = init.bg_color ? init.bg_color : ui_theme::popup_card();
-  ctx->shown_period = EnergyPeriod::Day;
+  ctx->shown_period = period_from_name(init.start_period);
   ctx->prefetched = 0;
 
   if (ctx->card) {
@@ -1632,7 +1632,7 @@ static void finish_energy_popup_open() {
   if (popup_visible(g_energy_popup_ctx)) {
     refresh_from_cache(g_energy_popup_ctx);
     g_energy_popup_ctx->body_ready = true;
-    energy_request_period("day", true);
+    energy_request_period(period_name(g_energy_popup_ctx->shown_period), true);
     // Week, Month and Year follow in the background (prefetch_next_period),
     // their answers fill the hidden charts.
     queue_hidden_after_frame(g_energy_popup_ctx);
@@ -1658,7 +1658,7 @@ void show_energy_popup(const EnergyPopupInit& init) {
   if (g_energy_popup_ctx && g_energy_popup_ctx->overlay && g_energy_popup_ctx->card) {
     auto* ctx = g_energy_popup_ctx;
     ctx->readout.cancel();
-    if (!ctx->body_ready || ctx->entity_id != init.entity_id || ctx->period != EnergyPeriod::Day ||
+    if (!ctx->body_ready || ctx->entity_id != init.entity_id || ctx->period != period_from_name(init.start_period) ||
         ctx->unit != init.unit || ctx->decimals != init.decimals) {
       ctx->body_ready = false;
       g_energy_body.hide(ctx->card, ctx->title_label, ctx->icon_label, ctx->close_button);
@@ -1741,7 +1741,7 @@ void process_energy_popup_queue() {
     g_energy_body.restore();
     if (popup_visible(g_energy_popup_ctx)) {
       refresh_from_cache(g_energy_popup_ctx);
-      energy_request_period("day", true);
+      energy_request_period(period_name(g_energy_popup_ctx->shown_period), true);
       queue_hidden_after_frame(g_energy_popup_ctx);  // see finish_energy_popup_open
     }
     return;

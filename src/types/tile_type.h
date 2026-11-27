@@ -33,7 +33,10 @@ enum TileType : uint8_t {
   TILE_FAN = 26,
   TILE_CALENDAR = 27,
   TILE_POWER_FLOW = 28,
-  TILE_VACUUM = 29
+  TILE_VACUUM = 29,
+  // Fork-only types take ids far above upstream's, so a later upstream type
+  // (the next one would be 30) never reads a stored fork tile as its own.
+  TILE_ENERGY_SUMMARY = 200
 };
 
 static constexpr bool isRetiredTileType(TileType type) {

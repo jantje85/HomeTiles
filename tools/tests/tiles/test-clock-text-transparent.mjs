@@ -32,7 +32,7 @@ for (const [table, word] of [['kStringsEn', '"Transparent"'], ['kStringsDe', '"T
   const start = i18n.indexOf(`static const Strings ${table} = {`);
   // Near the table's end (the page texts, b413, and the 2026-11-24 Power
   // flow and "Tap opens" texts came after it).
-  assert.ok(i18n.slice(start, i18n.indexOf('};', start)).slice(-1700).includes(word), `${table} ${word}`);
+  assert.ok(i18n.slice(start, i18n.indexOf('};', start)).slice(-3200).includes(word), `${table} ${word}`);
 }
 
 // New Clocks and Texts: Transparent, no frame line.
