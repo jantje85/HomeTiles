@@ -70,6 +70,10 @@ bool g_any_dirty = false;
 
 const i18n::Strings& tr() { return i18n::strings(configManager.getConfig().language); }
 
+// A clearly dimmer grey for the market average: the dark theme's
+// text_secondary (#D8DEE9) is almost white beside the paid price.
+uint32_t muted_text() { return ui_theme::light() ? 0x6E6E6E : 0x8C8C8C; }
+
 lv_obj_t* make_label(lv_obj_t* parent, const lv_font_t* font, uint32_t color, int x, int y, int width,
                      lv_text_align_t align, const char* text) {
   lv_obj_t* label = lv_label_create(parent);
@@ -205,7 +209,8 @@ void show(SummaryState& st, const String& text) {
   if (!energy_summary::paid_per_kwh(s, paid) || energy_summary::format_eur(paid, 3, false, paid_text, sizeof(paid_text)) < 0) {
     snprintf(paid_text, sizeof(paid_text), "%s", kMissing);
   }
-  if (!s.market.has || energy_summary::format_eur(s.market.v, 2, false, market_text, sizeof(market_text)) < 0) {
+  // 3 decimals, like the paid price on the line above.
+  if (!s.market.has || energy_summary::format_eur(s.market.v, 3, false, market_text, sizeof(market_text)) < 0) {
     snprintf(market_text, sizeof(market_text), "%s", kMissing);
   }
   lv_label_set_text(st.money_value[2], paid_text);
@@ -340,13 +345,13 @@ lv_obj_t* render_energy_summary_tile(lv_obj_t* parent, int col, int row, const T
     const int value_w = i == 3 ? money_w * 2 / 5 : money_w * 3 / 5;
     make_label(card, money_font, ui_theme::text_secondary(), x2, y, money_w - value_w, LV_TEXT_ALIGN_LEFT,
                money_names[i]);
-    // Paid shares its value room with the grey market average to its left.
-    const int shown_w = i == 2 ? value_w / 3 : value_w;
-    st->money_value[i] = make_label(card, money_font, ui_theme::text(), x2 + money_w - shown_w, y, shown_w,
+    st->money_value[i] = make_label(card, money_font, ui_theme::text(), x2 + money_w - value_w, y, value_w,
                                     LV_TEXT_ALIGN_RIGHT, kMissing);
+    // The grey market average on its own line under the paid price (a money
+    // line has room for two text lines; beside it, it was cut short).
     if (i == 2) {
-      st->market = make_label(card, money_font, ui_theme::text_secondary(), x2 + money_w - value_w, y,
-                              value_w - shown_w - 4, LV_TEXT_ALIGN_RIGHT, "");
+      st->market = make_label(card, money_font, muted_text(), x2 + money_w - value_w,
+                              y + lv_font_get_line_height(money_font), value_w, LV_TEXT_ALIGN_RIGHT, "");
     }
   }
 

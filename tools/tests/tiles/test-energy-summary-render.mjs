@@ -56,11 +56,18 @@ assert.match(showRows, /lv_label_set_text\(rows\[i\]\.pct, values\[i\]\.has \? t
 // almost identical").
 assert.match(renderer, /lv_obj_t\* market = nullptr;/);
 const show = renderer.slice(renderer.indexOf("void show(SummaryState& st"), renderer.indexOf("void refresh(SummaryState& st"));
-assert.match(show, /energy_summary::format_eur\(s\.market\.v, 2, false, market_text, sizeof\(market_text\)\)/);
+// 3 decimals, aligned with the paid price on the line above (user 2026-11-27).
+assert.match(show, /energy_summary::format_eur\(s\.market\.v, 3, false, market_text, sizeof\(market_text\)\)/);
 assert.match(show, /lv_label_set_text\(st\.market, buf\);/);
 assert.doesNotMatch(show, /paid_text, tr\(\)\.energy_summary_market/);
 const build = renderer.slice(renderer.indexOf("lv_obj_t* render_energy_summary_tile("));
-assert.match(build, /st->market = make_label\(card, money_font, ui_theme::text_secondary\(\)/);
+// ...on its own line under the paid price, the full value width (user
+// 2026-11-27: beside it, it read "market avg €0..." and was cut short), in a
+// clearly dimmer grey: the dark theme's text_secondary (#D8DEE9) is almost
+// white (user 2026-11-27: "almost no color difference").
+assert.match(renderer, /uint32_t muted_text\(\) \{ return ui_theme::light\(\) \? 0x6E6E6E : 0x8C8C8C; \}/);
+assert.match(build, /st->market = make_label\(card, money_font, muted_text\(\), x2 \+ money_w - value_w,\s*y \+ lv_font_get_line_height\(money_font\), value_w,/);
+assert.doesNotMatch(build, /shown_w/);
 const i18n = readFileSync(join(repoRoot, "src/core/i18n/i18n.cpp"), "utf8");
 assert.ok(i18n.includes('"market avg"'), "English names it the market average");
 
