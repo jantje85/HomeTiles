@@ -259,11 +259,12 @@ for (let mode = 0; mode <= 15; ++mode) assert.equal(ctx.toMode(ctx.toChoices(mod
 // The preview treats both ranges as the graph.
 assert.match(read('src/web/admin/tiles/live-preview.js'), /const sensorGraph = type === '1' && \(sensorMode === '2' \|\| sensorMode === '15' \|\|/);
 assert.match(read('src/web/admin/tiles/layout.js'),
-  /const sensorGraph = \(\(Number\(type\) === 1 && \(Number\(mode\) === 2 \|\| Number\(mode\) === 15\)\) \|\| \(Number\(type\) === 14 && Number\(mode\) === 2\)\) && !halfHeight;/);
+  /const sensorGraph = \(\(Number\(type\) === 1 && \(Number\(mode\) === 2 \|\| Number\(mode\) === 15\)\) \|\| \(Number\(type\) === 14 && \(Number\(mode\) === 2 \|\| Number\(mode\) === 3\)\)\) && !halfHeight;/);
 
-// Texts in all 8 languages, appended after the Energy summary's.
+// Texts in all 8 languages, appended after the Energy summary's; the Energy
+// tile's Daylight (2026-11-27) follows them.
 const i18nH = read('src/core/i18n/i18n.h');
-assert.match(i18nH, /const char\* energy_summary_saved;(?:\s*\/\/[^\n]*)*\s*const char\* sensor_graph_span;\s*const char\* sensor_graph_last_day;\s*const char\* sensor_graph_today;\s*\};/);
+assert.match(i18nH, /const char\* energy_summary_saved;(?:\s*\/\/[^\n]*)*\s*const char\* sensor_graph_span;\s*const char\* sensor_graph_last_day;\s*const char\* sensor_graph_today;\s*(?:\/\/[^\n]*\s*)*const char\* energy_bars_daylight;\s*\};/);
 const i18n = read('src/core/i18n/i18n.cpp');
 const expected = {
   De: ['Zeitraum', 'Letzte 24 h', 'Heute'], En: ['Range', 'Last 24 h', 'Today'],
@@ -276,7 +277,7 @@ for (const [lang, words] of Object.entries(expected)) {
   assert.ok(start >= 0, lang);
   const table = i18n.slice(start, i18n.indexOf('\n};', start));
   const texts = [...table.matchAll(/^\s*"((?:[^"\\]|\\.)*)",\s*$/gm)].map((m) => m[1]);
-  assert.deepEqual(texts.slice(-3), words, `${lang}: the range texts end the table`);
+  assert.deepEqual(texts.slice(-4, -1), words, `${lang}: the range texts, then Daylight`);
 }
 
 console.log('Sensor graph today: yesterday dropped, the day axis, the Range choice');

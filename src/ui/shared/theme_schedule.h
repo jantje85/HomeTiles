@@ -34,6 +34,12 @@ uint8_t at_boot(uint8_t stored);
 // The sun times of a weather payload (tile or popup).
 void note_sun(const weather_icons::SunTimes& sun);
 
+// Today's sunrise and sunset (minutes after local midnight) and polar flag
+// (weather_icons::SunDay) from the last weather payload; false without a
+// local clock or without times for today. Kept whatever the theme setting
+// (the Energy tile's daylight bars, types/energy/bar_hours.h).
+bool sun_today(int16_t& rise, int16_t& set, int8_t& up);
+
 // The time zone is set (UIManager::serviceNtpSync): the clock tells the day.
 void note_time_zone();
 

@@ -163,7 +163,7 @@ Slider edits are sent on release; step and time edits are grouped after a short 
 
 ### Energy
 
-Shows Home Assistant **Energy Dashboard** statistics for electricity, gas, water, or cost. Enable the matching [Bridge energy category](bridge.md#energy-dashboard). Configure the energy entity, unit, decimals, and value size. **Display mode: Graph** shows today's hours as bars below the header. A source counted in MWh or Wh is shown in kWh, on the tile and in its popup.
+Shows Home Assistant **Energy Dashboard** statistics for electricity, gas, water, or cost. Enable the matching [Bridge energy category](bridge.md#energy-dashboard). Configure the energy entity, unit, decimals, and value size. **Display mode: Graph** shows today's hours as bars below the header; **Daylight** shows only the hours from one hour before sunrise to one hour after sunset (the sun times come with the weather; without them 06:00-20:00), so a solar source in winter has no long empty night. A source counted in MWh or Wh is shown in kWh, on the tile and in its popup.
 
 <div class="ht-type-shots" markdown>
 <figure class="ht-screenshot">

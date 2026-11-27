@@ -65,6 +65,22 @@ void note_sun(const weather_icons::SunTimes& sun) {
   if (sun.count) g_sun = sun;
 }
 
+bool sun_today(int16_t& rise, int16_t& set, int8_t& up) {
+  struct tm now {};
+  if (!g_time_zone || !getLocalTime(&now, 0) || now.tm_year < 2020 - 1900) return false;
+  char date[16];
+  strftime(date, sizeof(date), "%Y-%m-%d", &now);
+  for (uint8_t i = 0; i < g_sun.count; ++i) {
+    if (strncmp(g_sun.days[i].date, date, 10) == 0) {
+      rise = g_sun.days[i].rise;
+      set = g_sun.days[i].set;
+      up = g_sun.days[i].up;
+      return true;
+    }
+  }
+  return false;
+}
+
 void note_time_zone() { g_time_zone = true; }
 
 void poll() {

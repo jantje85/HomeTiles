@@ -952,6 +952,9 @@ struct Strings {
   const char* sensor_graph_span;
   const char* sensor_graph_last_day;
   const char* sensor_graph_today;
+  // The Energy tile's third display choice: its bars over daylight hours only
+  // (types/energy/bar_hours.h).
+  const char* energy_bars_daylight;
 };
 
 // Locale-specific display rules and short runtime strings shared by

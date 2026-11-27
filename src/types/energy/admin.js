@@ -43,9 +43,10 @@ function maybeFillTitleFromEnergy(tab) {
     if (decEl) decEl.value = (data.sensor_decimals !== undefined && data.sensor_decimals >= 0) ? data.sensor_decimals : '1';
     const fontEl = document.getElementById(prefix + '_energy_value_font');
     if (fontEl) fontEl.value = (data.sensor_value_font !== undefined) ? String(data.sensor_value_font) : '0';
-    // The value alone (0) or today's hours as bars below the header (2).
+    // The value alone (0), today's hours as bars below the header (2) or
+    // the daylight hours only (3).
     const displayEl = document.getElementById(prefix + '_energy_display_mode');
-    if (displayEl) displayEl.value = Number(data.sensor_display_mode) === 2 ? '2' : '0';
+    if (displayEl) displayEl.value = [2, 3].includes(Number(data.sensor_display_mode)) ? String(data.sensor_display_mode) : '0';
     const popupModeEl = document.getElementById(prefix + '_energy_popup_open_mode');
     if (popupModeEl) popupModeEl.value = (data.popup_open_mode !== undefined) ? String(data.popup_open_mode) : '1';
     const valueYOffsetEl = document.getElementById(prefix + '_energy_value_y_offset');

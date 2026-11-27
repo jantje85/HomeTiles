@@ -769,6 +769,7 @@ static const Strings kStringsDe = {
     "Zeitraum",
     "Letzte 24 h",
     "Heute",
+    "Tageslicht",
 };
 
 static const Strings kStringsEn = {
@@ -1533,6 +1534,7 @@ static const Strings kStringsEn = {
     "Range",
     "Last 24 h",
     "Today",
+    "Daylight",
 };
 
 static const Strings kStringsFr = {
@@ -2297,6 +2299,7 @@ static const Strings kStringsFr = {
     "Période",
     "Dernières 24 h",
     "Aujourd'hui",
+    "Journée",
 };
 
 static const LocaleProfile kLocaleDe = {
@@ -3479,6 +3482,7 @@ static const Strings kStringsPl = {
     "Zakres",
     "Ostatnie 24 h",
     "Dzisiaj",
+    "Dzień",
 };
 
 static const Strings kStringsCs = {
@@ -4213,6 +4217,7 @@ static const Strings kStringsCs = {
     "Rozsah",
     "Posledních 24 h",
     "Dnes",
+    "Den",
 };
 
 static const Strings kStringsEs = {
@@ -4947,6 +4952,7 @@ static const Strings kStringsEs = {
     "Periodo",
     "Últimas 24 h",
     "Hoy",
+    "Horas de luz",
 };
 
 static const Strings kStringsSk = {
@@ -5681,6 +5687,7 @@ static const Strings kStringsSk = {
     "Rozsah",
     "Posledných 24 h",
     "Dnes",
+    "Deň",
 };
 
 static const Strings kStringsRu = {
@@ -6444,6 +6451,7 @@ static const Strings kStringsRu = {
     "Период",
     "Последние 24 ч",
     "Сегодня",
+    "Световой день",
 };
 
 static const LocaleProfile kLocalePl = {

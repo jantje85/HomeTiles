@@ -37,10 +37,10 @@ void apply_energy_fields_from_request(WebServer& server, Tile& tile) {
   }
   setTilePopupOpenMode(tile, popup_mode);
 
-  // The value alone (0) or today's hours as bars below the header (2,
-  // renderer.cpp); the screensaver's editor offers no choice.
-  tile.sensor_display_mode =
-      server.hasArg("sensor_display_mode") && server.arg("sensor_display_mode").toInt() == 2 ? 2 : 0;
+  // The value alone (0), today's hours as bars below the header (2) or the
+  // daylight hours only (3, bar_hours.h; renderer.cpp).
+  const int display = server.hasArg("sensor_display_mode") ? server.arg("sensor_display_mode").toInt() : 0;
+  tile.sensor_display_mode = (display == 2 || display == 3) ? display : 0;
   tile.sensor_gauge_min = 0;
   tile.sensor_gauge_max = 100;
   tile.sensor_gauge_arc = 100;

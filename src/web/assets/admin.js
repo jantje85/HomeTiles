@@ -6895,7 +6895,7 @@ async function saveGestureEdge(select) {
     // graph needs the Bridge's history, so the box below stays empty like
     // the panel's before the history arrives. An Energy tile with bars has
     // the same header and box (types/energy/renderer.cpp).
-    const sensorGraph = ((Number(type) === 1 && (Number(mode) === 2 || Number(mode) === 15)) || (Number(type) === 14 && Number(mode) === 2)) && !halfHeight;
+    const sensorGraph = ((Number(type) === 1 && (Number(mode) === 2 || Number(mode) === 15)) || (Number(type) === 14 && (Number(mode) === 2 || Number(mode) === 3))) && !halfHeight;
     el.classList.toggle('sensor-graph', sensorGraph);
     // The looks below the header (types/sensor/sensor_look.h, admin-look.js):
     // the graph's header with the value beside the disc, or the title alone
@@ -8384,7 +8384,7 @@ async function saveGestureEdge(select) {
     const halfHeight = tileSpan('span_h') === 0.5;
     // An Energy tile with bars has its value beside the disc like the Sensor
     // graph tile (types/energy/renderer.cpp).
-    const energyBars = isEnergyType && document.getElementById(prefix + '_energy_display_mode')?.value === '2';
+    const energyBars = isEnergyType && ['2', '3'].includes(document.getElementById(prefix + '_energy_display_mode')?.value);
     syncCompactValueFontOptions(document.getElementById(prefix + '_binary_sensor_value_font'), halfHeight);
     syncCompactValueFontOptions(document.getElementById(prefix + '_energy_value_font'), halfHeight || energyBars);
     // The display mode the previews take: the Energy tile keeps its own field.
@@ -10421,8 +10421,8 @@ async function saveGestureEdge(select) {
       if (tile.sensor_value_y_offset !== undefined && tile.sensor_value_y_offset !== null && String(tile.sensor_value_y_offset).length > 0) {
         fd.append('sensor_value_y_offset', tile.sensor_value_y_offset);
       }
-      // The bars below the header (2), also on the screensaver.
-      fd.append('sensor_display_mode', Number(tile.sensor_display_mode) === 2 ? '2' : '0');
+      // The bars below the header (2, or 3 over daylight hours), also on the screensaver.
+      fd.append('sensor_display_mode', [2, 3].includes(Number(tile.sensor_display_mode)) ? String(tile.sensor_display_mode) : '0');
     } else if (safeType === 200) {
       fd.append('energy_summary_entity', tile.sensor_entity || '');
       fd.append('energy_summary_cost_source', tile.energy_summary_cost_source || tile.flow_entities || '');
@@ -17467,9 +17467,10 @@ function maybeFillTitleFromEnergy(tab) {
     if (decEl) decEl.value = (data.sensor_decimals !== undefined && data.sensor_decimals >= 0) ? data.sensor_decimals : '1';
     const fontEl = document.getElementById(prefix + '_energy_value_font');
     if (fontEl) fontEl.value = (data.sensor_value_font !== undefined) ? String(data.sensor_value_font) : '0';
-    // The value alone (0) or today's hours as bars below the header (2).
+    // The value alone (0), today's hours as bars below the header (2) or
+    // the daylight hours only (3).
     const displayEl = document.getElementById(prefix + '_energy_display_mode');
-    if (displayEl) displayEl.value = Number(data.sensor_display_mode) === 2 ? '2' : '0';
+    if (displayEl) displayEl.value = [2, 3].includes(Number(data.sensor_display_mode)) ? String(data.sensor_display_mode) : '0';
     const popupModeEl = document.getElementById(prefix + '_energy_popup_open_mode');
     if (popupModeEl) popupModeEl.value = (data.popup_open_mode !== undefined) ? String(data.popup_open_mode) : '1';
     const valueYOffsetEl = document.getElementById(prefix + '_energy_value_y_offset');

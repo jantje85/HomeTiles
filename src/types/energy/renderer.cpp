@@ -15,9 +15,11 @@
 #include "src/tiles/runtime/tile_renderer_shared.h"
 #include "src/ui/shared/tone_color.h"
 #include "src/types/climate/layout.h"
+#include "src/types/energy/bar_hours.h"
 #include "src/types/energy/energy_data.h"
 #include "src/tiles/config/tile_icon_colors.h"
 #include "src/ui/popups/energy/energy_popup.h"
+#include "src/ui/shared/theme_schedule.h"
 #include "src/ui/shared/ui_theme.h"
 
 namespace {
@@ -32,6 +34,8 @@ namespace {
 // along the corner's 45-degree diagonal (bars_corner_margin, user
 // 2026-10-29); the bars are smaller for it.
 constexpr uint8_t kEnergyBarsMode = 2;
+// The bars over daylight hours only (bar_hours.h, user 2026-11-27).
+constexpr uint8_t kEnergyDaylightMode = 3;
 constexpr uint8_t kEnergyBarHours = 24;
 
 struct EnergyTileBars {
@@ -41,6 +45,8 @@ struct EnergyTileBars {
   int32_t room = 0;
   float values[kEnergyBarHours] = {};
   bool valid[kEnergyBarHours] = {};
+  // Daylight hours only (kEnergyDaylightMode), else the whole day.
+  bool daylight = false;
   // New hours wait for their next drawing, which says so in the log once.
   bool report_next_draw = false;
 };
@@ -92,6 +98,18 @@ int newest_bar_hour(const EnergyTileBars& bars) {
   return -1;
 }
 
+// The hours a tile draws: the whole day, or from an hour before today's
+// sunrise to an hour after its sunset (the weather's sun times, else
+// 06:00-20:00). Asked at every drawing, so sun times that arrive later and
+// a new day take effect with the next answer.
+energy_bar_hours::Range bar_hours_for(const EnergyTileBars& bars) {
+  if (!bars.daylight) return energy_bar_hours::whole_day();
+  int16_t rise = -1, set = -1;
+  int8_t up = -1;
+  if (!theme_schedule::sun_today(rise, set, up)) return energy_bar_hours::fallback();
+  return energy_bar_hours::daylight(rise, set, up);
+}
+
 void energy_bars_draw_cb(lv_event_t* e) {
   lv_obj_t* frame = static_cast<lv_obj_t*>(lv_event_get_current_target(e));
   lv_layer_t* layer = lv_event_get_layer(e);
@@ -106,13 +124,16 @@ void energy_bars_draw_cb(lv_event_t* e) {
   const int32_t left = coords.x1 + room, width = lv_area_get_width(&coords) - 2 * room;
   const int32_t top = coords.y1 + climate_layout::kOuterInset;
   const int32_t height = lv_area_get_height(&coords) - climate_layout::kOuterInset - room;
-  if (width < kEnergyBarHours || height < 4) return;
+  const energy_bar_hours::Range hours = bar_hours_for(*bars);
+  const int slots = hours.count();
+  if (width < slots || height < 4) return;
 
+  // The scale of the drawn hours; the running hour is the newest of the day,
+  // marked only when it is among them.
   float max_v = 0.0f, min_v = 0.0f;
-  int newest = -1;
-  for (int i = 0; i < kEnergyBarHours; ++i) {
+  const int newest = newest_bar_hour(*bars);
+  for (int i = hours.first; i <= hours.last; ++i) {
     if (!bars->valid[i]) continue;
-    newest = i;
     if (bars->values[i] > max_v) max_v = bars->values[i];
     if (bars->values[i] < min_v) min_v = bars->values[i];
   }
@@ -125,7 +146,7 @@ void energy_bars_draw_cb(lv_event_t* e) {
   // A day of zeros: the zero line at the bottom.
   const int32_t zero_y =
       span > 0.0001f ? top + static_cast<int32_t>(lroundf(max_v / span * static_cast<float>(height))) : top + height;
-  const int32_t bar_w = std::max<int32_t>(2, static_cast<int32_t>(floorf(width / float(kEnergyBarHours) * 0.62f)));
+  const int32_t bar_w = std::max<int32_t>(2, static_cast<int32_t>(floorf(width / float(slots) * 0.62f)));
   const int32_t edge = std::max<int32_t>(1, tile_layout::scale(2));
   const int32_t min_h = std::max<int32_t>(2, edge);
 
@@ -142,11 +163,11 @@ void energy_bars_draw_cb(lv_event_t* e) {
   mark.bg_color = bars->icon ? lv_obj_get_style_text_color(bars->icon, LV_PART_MAIN) : lv_color_hex(ui_theme::text());
   mark.bg_opa = LV_OPA_COVER;
 
-  for (int i = 0; i < kEnergyBarHours; ++i) {
+  for (int i = hours.first; i <= hours.last; ++i) {
     const float value = bars->values[i];
     if (!bars->valid[i]) continue;
-    // The first hour flush at the left room, the last at the right one.
-    const int32_t x = left + static_cast<int32_t>(lroundf(i * float(width - bar_w) / float(kEnergyBarHours - 1)));
+    // The first drawn hour flush at the left room, the last at the right one.
+    const int32_t x = left + static_cast<int32_t>(lroundf((i - hours.first) * float(width - bar_w) / float(slots > 1 ? slots - 1 : 1)));
     if (fabsf(value) < 0.0001f) {
       // A measured 0: its edge on the zero line (below it at the top), so
       // the night does not read as missing data; an hour without data shows
@@ -200,6 +221,7 @@ lv_obj_t* create_energy_bars(lv_obj_t* card, const Tile& tile, lv_obj_t* icon) {
   auto* bars = new EnergyTileBars();
   bars->entity_id = tile.sensor_entity;
   bars->icon = icon;
+  bars->daylight = tile.sensor_display_mode == kEnergyDaylightMode;
   // The frame sits the outer inset inside the card (tile_graph_box.h).
   bars->room = std::max<int32_t>(0, bars_corner_margin() - climate_layout::kOuterInset);
   EnergyEntryData entry;
@@ -350,7 +372,8 @@ lv_obj_t* render_energy_tile(lv_obj_t* parent,
   // header beside the disc and the bars in the box below, like the Sensor
   // graph tile; else the title right and the value in the middle.
   const bool compact = tile_geometry::compact(tile.type, tile.span_w, tile.span_h);
-  const bool bars_shown = tile.sensor_display_mode == kEnergyBarsMode && tile.span_h >= 1 && !compact;
+  const bool bars_shown = (tile.sensor_display_mode == kEnergyBarsMode || tile.sensor_display_mode == kEnergyDaylightMode) &&
+                          tile.span_h >= 1 && !compact;
   lv_obj_t* title_label = nullptr;
   lv_obj_t* value_label = nullptr;
   lv_obj_t* bars_frame = nullptr;

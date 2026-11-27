@@ -62,7 +62,7 @@
     const halfHeight = tileSpan('span_h') === 0.5;
     // An Energy tile with bars has its value beside the disc like the Sensor
     // graph tile (types/energy/renderer.cpp).
-    const energyBars = isEnergyType && document.getElementById(prefix + '_energy_display_mode')?.value === '2';
+    const energyBars = isEnergyType && ['2', '3'].includes(document.getElementById(prefix + '_energy_display_mode')?.value);
     syncCompactValueFontOptions(document.getElementById(prefix + '_binary_sensor_value_font'), halfHeight);
     syncCompactValueFontOptions(document.getElementById(prefix + '_energy_value_font'), halfHeight || energyBars);
     // The display mode the previews take: the Energy tile keeps its own field.

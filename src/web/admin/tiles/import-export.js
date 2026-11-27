@@ -1055,8 +1055,8 @@
       if (tile.sensor_value_y_offset !== undefined && tile.sensor_value_y_offset !== null && String(tile.sensor_value_y_offset).length > 0) {
         fd.append('sensor_value_y_offset', tile.sensor_value_y_offset);
       }
-      // The bars below the header (2), also on the screensaver.
-      fd.append('sensor_display_mode', Number(tile.sensor_display_mode) === 2 ? '2' : '0');
+      // The bars below the header (2, or 3 over daylight hours), also on the screensaver.
+      fd.append('sensor_display_mode', [2, 3].includes(Number(tile.sensor_display_mode)) ? String(tile.sensor_display_mode) : '0');
     } else if (safeType === 200) {
       fd.append('energy_summary_entity', tile.sensor_entity || '');
       fd.append('energy_summary_cost_source', tile.energy_summary_cost_source || tile.flow_entities || '');

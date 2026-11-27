@@ -31,7 +31,7 @@ const render = fn(renderer, 'render_energy_tile');
 assert.match(render, /new EnergyEventData\(\);\n\s*\+\+g_energy_tiles;/, 'a tile with a source counts');
 assert.match(render, /delete data;\n\s*if \(g_energy_tiles\) --g_energy_tiles;/, 'until it is deleted');
 assert.match(fn(renderer, 'energy_tiles_alive'), /return g_energy_tiles > 0;/);
-assert.ok(render.includes('const bool bars_shown = tile.sensor_display_mode == kEnergyBarsMode && tile.span_h >= 1 && !compact;') &&
+assert.ok(render.includes('const bool bars_shown = (tile.sensor_display_mode == kEnergyBarsMode || tile.sensor_display_mode == kEnergyDaylightMode) &&\n                          tile.span_h >= 1 && !compact;') &&
   !render.includes('grid_type != GridType::SCREENSAVER'), 'whole-height tiles, also on the screensaver (user 2026-10-31)');
 assert.ok(render.includes('head.title = title_text;') &&
   render.includes('tile_header::create(card, head, false, tile_graph_box::box(tile).y1);'),
@@ -67,12 +67,13 @@ assert.ok(fn(renderer, 'energy_bars_delete_cb').includes('if (live.frame == fram
 
 // ---- The editor -------------------------------------------------------------
 const handler = read('src/types/energy/web_handler.cpp');
-assert.ok(handler.includes('server.hasArg("sensor_display_mode") && server.arg("sensor_display_mode").toInt() == 2 ? 2 : 0;'));
+// Daylight (3) since 2026-11-27: test-energy-bars-daylight.mjs.
+assert.ok(handler.includes('tile.sensor_display_mode = (display == 2 || display == 3) ? display : 0;'));
 const html = read('src/types/energy/web_html.cpp');
 assert.ok(html.includes('"energy_display_mode"') && !html.includes('tab_id != "screensaver"'), 'the choice on the screensaver too');
 // The editor like the Sensor's (user 2026-10-29): segmented choices in its order.
-assert.ok(html.includes('const SwitchChoice displays[] = {{"0", tr.sensor_layout_value}, {"2", tr.sensor_display_graph}};') &&
-  html.includes('append_switch_choice(html, tab_id, "energy_display_mode", tr.switch_display, displays, 2);'), 'the Sensor tile\'s choice and words');
+assert.ok(html.includes('const SwitchChoice displays[] = {{"0", tr.sensor_layout_value}, {"2", tr.sensor_display_graph}, {"3", tr.energy_bars_daylight}};') &&
+  html.includes('append_switch_choice(html, tab_id, "energy_display_mode", tr.switch_display, displays, 3);'), 'the Sensor tile\'s choice and words');
 assert.ok(html.includes('append_switch_choice(html, tab_id, "energy_value_font", tr.sensor_value_size, sizes, 6, size_attrs);') &&
   html.includes('append_switch_choice(html, tab_id, "energy_popup_open_mode", tr.popup_open, presses, 2);'), 'value size and press as choices');
 assert.ok(html.indexOf('"energy_value_font"') < html.indexOf('_energy_unit') &&
@@ -86,17 +87,17 @@ assert.ok(html.includes('<label class="hidden" for=")html";') && html.includes('
   html.indexOf('<input class="hidden" type="number" id=")html";') < html.indexOf('_energy_value_y_offset" min="-100"'),
   'the value offset stays hidden');
 const admin = read('src/types/energy/admin.js');
-assert.ok(admin.includes("if (displayEl) displayEl.value = Number(data.sensor_display_mode) === 2 ? '2' : '0';") &&
+assert.ok(admin.includes("if (displayEl) displayEl.value = [2, 3].includes(Number(data.sensor_display_mode)) ? String(data.sensor_display_mode) : '0';") &&
   admin.includes("formData.append('sensor_display_mode', document.getElementById(prefix + '_energy_display_mode')?.value || '0');") &&
   admin.includes("if (displayEl) displayEl.value = '0';"), 'load, save and reset');
 assert.ok(read('src/web/admin/tiles/editor.js').includes(
   "bindLive(energyDisplayModeSelect, 'change', 'energyDisplayMode', () => { updateTilePreview(tab); updateDraft(tab); scheduleAutoSave(tab); });"),
   'a change updates the preview, the draft and saves');
 assert.ok(read('src/web/admin/tiles/import-export.js').includes(
-  "fd.append('sensor_display_mode', Number(tile.sensor_display_mode) === 2 ? '2' : '0');"), 'import and paste');
+  "fd.append('sensor_display_mode', [2, 3].includes(Number(tile.sensor_display_mode)) ? String(tile.sensor_display_mode) : '0');"), 'import and paste');
 assert.ok(read('src/web/admin/tiles/layout.js').includes(
-  'const sensorGraph = ((Number(type) === 1 && (Number(mode) === 2 || Number(mode) === 15)) || (Number(type) === 14 && Number(mode) === 2)) && !halfHeight;'),
-  'the previews\' header (a Sensor graph scoped to today is 15, test-sensor-graph-today.mjs)');
+  'const sensorGraph = ((Number(type) === 1 && (Number(mode) === 2 || Number(mode) === 15)) || (Number(type) === 14 && (Number(mode) === 2 || Number(mode) === 3))) && !halfHeight;'),
+  'the previews\' header (a Sensor graph scoped to today is 15, test-sensor-graph-today.mjs; Energy Daylight 3)');
 const css = read('src/web/assets/admin.css');
 assert.equal((css.match(/\.tile\.energy\.sensor-graph/g) || []).length, (css.match(/\.tile\.sensor\.sensor-graph/g) || []).length,
   'every Sensor graph header rule covers the Energy tile');

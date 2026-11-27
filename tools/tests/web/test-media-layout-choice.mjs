@@ -58,7 +58,8 @@ const declared = [...structBody.matchAll(/const char\* (\w+);/g)].map(match => m
 // Only later texts follow them: the Localization week start label and the
 // Settings System name (both 2026-10-29), the Power flow Rules hint, the
 // Sensor's "Tap opens" texts and the Weather hours target (2026-11-24), the
-// Sensor's forecast entity texts (2026-11-26).
+// Sensor's forecast entity texts (2026-11-26), the Energy tile's Daylight bars
+// (2026-11-27).
 const after = ['week_start_label', 'settings_system', 'tile_rules_power_flow_hint', 'sensor_tap_opens',
   'sensor_tap_own_popup', 'sensor_tap_opens_hint', 'weather_view_by_hour', 'sensor_forecast_entity',
   'sensor_forecast_none', 'sensor_forecast_entity_hint', 'tile_type_energy_summary', 'energy_summary_entity_hint',
@@ -66,7 +67,8 @@ const after = ['week_start_label', 'settings_system', 'tile_rules_power_flow_hin
   'energy_summary_net_cost', 'energy_summary_total', 'energy_summary_solar', 'energy_summary_battery',
   'energy_summary_grid', 'energy_summary_house', 'energy_summary_heat_pump', 'energy_summary_grid_sold',
   'energy_summary_bought', 'energy_summary_sold', 'energy_summary_paid_per_kwh', 'energy_summary_market',
-  'energy_summary_saved', 'sensor_graph_span', 'sensor_graph_last_day', 'sensor_graph_today'];
+  'energy_summary_saved', 'sensor_graph_span', 'sensor_graph_last_day', 'sensor_graph_today',
+  'energy_bars_daylight'];
 assert.deepEqual(declared.slice(-fields.length - after.length, -after.length), fields, 'the media texts end the Strings schema');
 assert.deepEqual(declared.slice(-after.length), after);
 const i18n = read('src/core/i18n/i18n.cpp');

@@ -43,8 +43,10 @@ void append_energy_fields_html(String& html, const String& tab_id) {
   html += tab_id;
   html += R"html(_energy_decimals" min="0" max="6" step="1" placeholder="1">
 )html";
-  const SwitchChoice displays[] = {{"0", tr.sensor_layout_value}, {"2", tr.sensor_display_graph}};
-  append_switch_choice(html, tab_id, "energy_display_mode", tr.switch_display, displays, 2);
+  // Daylight: the bars from an hour before sunrise to an hour after sunset
+  // (bar_hours.h, user 2026-11-27).
+  const SwitchChoice displays[] = {{"0", tr.sensor_layout_value}, {"2", tr.sensor_display_graph}, {"3", tr.energy_bars_daylight}};
+  append_switch_choice(html, tab_id, "energy_display_mode", tr.switch_display, displays, 3);
   // The value's Y offset stays hidden: the Sensor editor shows it with the
   // old gauge only (user 2026-10-28), which the Energy tile does not have.
   // The field keeps a stored offset when the tile is saved.
