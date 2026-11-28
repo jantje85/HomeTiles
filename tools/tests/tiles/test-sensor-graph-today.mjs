@@ -140,7 +140,9 @@ constexpr int TILES_PER_GRID = 2;
 struct Tile { int type = 0; uint8_t sensor_display_mode = 0; String sensor_entity; };
 struct TileGridConfig { Tile tiles[TILES_PER_GRID]; };
 struct { TileGridConfig grid; const TileGridConfig& getActiveGrid() const { return grid; } } tileConfig;
-struct SensorTileWidgets { lv_obj_t* chart = nullptr; lv_chart_series_t* series = nullptr; };
+struct SensorTileWidgets { lv_obj_t* chart = nullptr; lv_chart_series_t* series = nullptr; uint32_t graph_day_ms = 0; };
+// An applied history marks its graph's day with the time (tile_graph_day_stale).
+uint32_t millis() { return 1000; }
 SensorTileWidgets sensors[TILES_PER_GRID];
 SensorTileWidgets* g_tab0_sensors = sensors;
 SensorTileWidgets* g_screensaver_sensors = nullptr;

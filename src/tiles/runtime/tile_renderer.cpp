@@ -5016,6 +5016,8 @@ static void apply_tile_graph_history(const char* target_entity, const char* payl
       }
 
       lv_chart_refresh(w.chart);
+      const uint32_t applied_ms = millis();
+      w.graph_day_ms = applied_ms ? applied_ms : 1;
       Serial.printf("[TileGraph] History applied for %s (%zu points)\n", entity_id.c_str(), values.size());
     }
   }
@@ -5069,8 +5071,16 @@ static bool tile_graph_has_day(const SensorTileWidgets& widgets) {
 // was not ready yet, and its late answer came while another page was shown,
 // where apply_tile_graph_history finds no tile for it (user log 2026-10-28:
 // graphs empty until pressed).
+// A graph whose day is older than a round (and a retry) counts as missing
+// too: a page shown from the folder cache keeps the graphs it had when it was
+// last shown, and the display's sleep stops the rounds, so its graphs ask at
+// once instead of one a minute in the next round (user 2026-11-28: Climate's
+// graphs stayed at 02:00 until each popup was opened; a round's turns were
+// also lost when a view command passed another page or the display slept).
+// On a page that stays shown no graph gets that old between its turns.
 constexpr uint32_t kTileGraphRefreshMs = 5UL * 60UL * 1000UL + 5UL * 1000UL;
 constexpr uint32_t kTileGraphRetryMs = 15UL * 1000UL;
+constexpr uint32_t kTileGraphStaleMs = kTileGraphRefreshMs + kTileGraphRetryMs;
 constexpr uint32_t kTileGraphCatchUpGapMs = 300UL;
 enum : uint8_t { kTileGraphNotDue = 0, kTileGraphDue = 1, kTileGraphMissing = 2 };
 // The graph slots: the shown page's tiles, then an open screensaver's (user
@@ -5100,6 +5110,12 @@ static bool tile_graph_slot(uint16_t slot, const Tile*& tile, SensorTileWidgets*
          tile->sensor_entity.length();
 }
 
+// Without its day, or with a day older than a round (kTileGraphStaleMs).
+static bool tile_graph_day_stale(const SensorTileWidgets& widgets, uint32_t now) {
+  return !tile_graph_has_day(widgets) || widgets.graph_day_ms == 0 ||
+         (uint32_t)(now - widgets.graph_day_ms) >= kTileGraphStaleMs;
+}
+
 void tile_graph_request_soon() { g_tile_graph_page_shown = true; }
 
 void tile_graph_service_periodic() {
@@ -5124,7 +5140,7 @@ void tile_graph_service_periodic() {
         continue;
       }
       ++graphs;
-      if (late || !tile_graph_has_day(*widgets)) g_tile_graph_due[i] = kTileGraphMissing;
+      if (late || tile_graph_day_stale(*widgets, now)) g_tile_graph_due[i] = kTileGraphMissing;
       else if (refresh && g_tile_graph_due[i] == kTileGraphNotDue) g_tile_graph_due[i] = kTileGraphDue;
     }
     if (refresh) {

@@ -51,7 +51,7 @@ struct Tile {
 };
 struct TileGridConfig { Tile tiles[TILES_PER_GRID]; };
 struct { TileGridConfig grid; const TileGridConfig& getActiveGrid() const { return grid; } } tileConfig;
-struct SensorTileWidgets { void* chart = nullptr; bool day = false; };
+struct SensorTileWidgets { void* chart = nullptr; bool day = false; uint32_t graph_day_ms = 0; };
 SensorTileWidgets sensors[TILES_PER_GRID];
 SensorTileWidgets* g_tab0_sensors = sensors;
 // An open screensaver's tiles (image_screensaver_tile_grid).
@@ -65,7 +65,17 @@ struct { bool isMqttConnected() const { return online; } } networkManager;
 uint32_t now_ms = 1000;
 uint32_t millis() { return now_ms; }
 std::vector<std::string> requests, applied;
-void request_tile_graph_history(const char* entity) { requests.push_back(entity); }
+// From the round on, the Bridge answers at once: the asking graph has its day.
+bool answers = false;
+void request_tile_graph_history(const char* entity) {
+  requests.push_back(entity);
+  if (!answers) return;
+  for (int i = 0; i < TILES_PER_GRID; ++i) {
+    if (tileConfig.grid.tiles[i].sensor_entity.text != entity) continue;
+    sensors[i].day = true;
+    sensors[i].graph_day_ms = now_ms;
+  }
+}
 static void apply_tile_graph_history(const char*, const char* payload) { applied.push_back(payload); }
 static bool tile_graph_has_day(const SensorTileWidgets& widgets) { return widgets.day; }
 
@@ -74,6 +84,7 @@ ${fn('queue_tile_graph_history')}
 ${fn('process_tile_graph_queue')}
 ${slice('constexpr uint32_t kTileGraphRefreshMs', 'static bool g_tile_graph_page_shown = false;')}
 ${fn('tile_graph_slot')}
+${fn('tile_graph_day_stale')}
 ${fn('tile_graph_request_soon')}
 ${fn('tile_graph_service_periodic')}
 
@@ -105,6 +116,7 @@ int main() {
   std::printf("shown %zu\n", requests.size());
   // With its day it does not ask again within five minutes.
   sensors[0].day = true;
+  sensors[0].graph_day_ms = now_ms;
   now_ms += 60000;
   tile_graph_service_periodic();
   tile_graph_request_soon();
@@ -127,6 +139,11 @@ int main() {
   tileConfig.grid.tiles[3] = {TILE_SENSOR, 2, "sensor.c"};
   sensors[3].chart = &chart;
   sensors[3].day = true;
+  // Their days as a running round leaves them: each a turn apart.
+  sensors[0].graph_day_ms = now_ms;
+  sensors[1].graph_day_ms = now_ms + 101666;
+  sensors[3].graph_day_ms = now_ms + 203333;
+  answers = true;
   requests.clear();
   now_ms += 306000;
   tile_graph_service_periodic();
@@ -158,6 +175,7 @@ int main() {
   // A round far too late (after a night of display sleep): every graph
   // catches up 0.3 s apart instead of over five minutes.
   for (int i : {0, 1, 3}) sensors[i].day = true;
+  for (int i : {0, 1, 3}) sensors[i].graph_day_ms = now_ms;
   requests.clear();
   now_ms += 700000;
   tile_graph_service_periodic();
@@ -223,8 +241,8 @@ if (output !== null) {
   assert.deepEqual(rows.late, ['1', '3'], 'a round far too late: every graph catches up 0.3 s apart');
   assert.deepEqual(rows.saver, ['1', 'sensor.saver'], 'a graph tile on the open screensaver asks for its day');
   assert.deepEqual(rows.closed, ['1'], 'a closed screensaver asks nothing');
-  assert.ok(renderer.includes('if (late || !tile_graph_has_day(*widgets)) g_tile_graph_due[i] = kTileGraphMissing;'),
-    'only tiles without their day (or a late round) catch up');
+  assert.ok(renderer.includes('if (late || tile_graph_day_stale(*widgets, now)) g_tile_graph_due[i] = kTileGraphMissing;'),
+    'only tiles without a day younger than a round (or a late round) catch up');
   assert.ok(readRepoFile('src/ui/tabs/tiles/tab_tiles_unified.cpp').includes('tile_graph_request_soon();'),
     'a shown cached page asks for missing days');
   assert.deepEqual(rows.applied, ['2', 'first', 'second'], 'two answers in one pass: both, oldest first');
