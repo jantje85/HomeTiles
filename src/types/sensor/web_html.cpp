@@ -80,6 +80,9 @@ void append_sensor_fields_html(String& html, const String& tab_id) {
   // The graph's range: the last 24 h or today, midnight to now (graph_today.h).
   const SwitchChoice spans[] = {{"0", tr.sensor_graph_last_day}, {"1", tr.sensor_graph_today}};
   append_switch_choice(html, tab_id, "sensor_span", tr.sensor_graph_span, spans, 2);
+  // Hours without a value: joined, or a gap (graph_gaps.h).
+  const SwitchChoice gaps[] = {{"0", tr.sensor_graph_join}, {"1", tr.sensor_graph_gap}};
+  append_switch_choice(html, tab_id, "sensor_gaps", tr.sensor_graph_no_value, gaps, 2);
   // The range of the gauge and of every look, both fields in one row; the
   // old gauge's own shape below it.
   html += R"html(                <div id=")html";

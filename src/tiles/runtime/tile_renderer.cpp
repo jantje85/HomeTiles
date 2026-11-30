@@ -28,6 +28,7 @@
 #include "src/ui/popups/light/light_popup.h"
 #include "src/ui/popups/sensor/sensor_popup.h"
 #include "src/types/sensor/look_view.h"
+#include "src/types/sensor/graph_gaps.h"
 #include "src/types/sensor/graph_today.h"
 #include "src/types/sensor/sensor_look.h"
 #include "src/ui/popups/media/media_popup.h"
@@ -4886,13 +4887,13 @@ static void apply_tile_graph_history(const char* target_entity, const char* payl
       // shows its 24 h.
       graph_today::Window day;
       bool day_axis = false;
-      if (tile.sensor_display_mode == sensor_look::kGraphToday && !values.empty()) {
+      float period_minutes = 0.0f;
+      const int32_t period_s =
+          extract_json_number_field(json, "period_minutes", period_minutes) && period_minutes > 0.0f
+              ? static_cast<int32_t>(lroundf(period_minutes * 60.0f))
+              : static_cast<int32_t>(values.empty() ? 0 : 86400 / values.size());
+      if (sensor_look::graph_today(tile.sensor_display_mode) && !values.empty()) {
         int64_t now = 0, day_start = 0, day_end = 0;
-        float period_minutes = 0.0f;
-        const int32_t period_s =
-            extract_json_number_field(json, "period_minutes", period_minutes) && period_minutes > 0.0f
-                ? static_cast<int32_t>(lroundf(period_minutes * 60.0f))
-                : static_cast<int32_t>(86400 / values.size());
         if (tile_graph_local_day(now, day_start, day_end)) {
           int64_t range_start = 0;
           if (!graph_today::int_field(json.c_str(), static_cast<int>(json.length()), "range_start", range_start) ||
@@ -4912,28 +4913,9 @@ static void apply_tile_graph_history(const char* target_entity, const char* payl
         continue;
       }
 
-      // Fill missing buckets as HA does: carry the last valid value forward,
-      // and fill the leading gap with the first valid value.
-      size_t first_valid = values.size();
-      for (size_t j = 0; j < values.size(); ++j) {
-        if (isfinite(values[j])) {
-          first_valid = j;
-          break;
-        }
-      }
-      if (first_valid < values.size()) {
-        float last = values[first_valid];
-        for (size_t j = 0; j < first_valid; ++j) {
-          values[j] = last;
-        }
-        for (size_t j = first_valid + 1; j < values.size(); ++j) {
-          if (!isfinite(values[j])) {
-            values[j] = last;
-          } else {
-            last = values[j];
-          }
-        }
-      }
+      // Missing buckets: joined as HA does, or left empty where the sensor
+      // had no value (graph_gaps.h, the tile's mode).
+      graph_gaps::fill(values, period_s, sensor_look::leaves_gaps(tile.sensor_display_mode));
 
       // Today's buckets in their slots of the whole day, after the gap fill:
       // the rest of the day stays empty instead of carrying now's value.

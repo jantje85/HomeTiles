@@ -8,6 +8,7 @@
 #include "src/ui/navigation/view_navigation.h"
 #include "src/ui/popups/sensor/sensor_popup.h"
 #include "src/ui/popups/sensor/sensor_forecast.h"
+#include "src/types/sensor/graph_gaps.h"
 #include "src/types/sensor/graph_today.h"
 #include "src/tiles/runtime/tile_icon_source.h"
 #include "src/ui/popups/light/light_popup.h"
@@ -323,6 +324,14 @@ struct SensorPopupContext {
   // and today_axis while the graph shows midnight to now on the whole day.
   bool today = false;
   bool today_axis = false;
+  // A Sensor graph tile leaving the hours without a value empty (graph_gaps.h).
+  bool gaps = false;
+  // With gaps: the 24H's periods with a value (graph_gaps::value_mask), from
+  // gap_mask_start (epoch seconds), gap_mask_period_s long; 1H and 6H take
+  // their gaps from it. Empty until a 24H arrives.
+  PsVector<uint8_t> gap_mask;
+  int64_t gap_mask_start = 0;
+  int32_t gap_mask_period_s = 0;
   // The graph's picture (graph_picture: area, dashed lines and line) in
   // RGB565 in PSRAM, computed again only when the line, the colors or the
   // size change (area_graph::picture_key); the line's points and its top
@@ -736,6 +745,10 @@ static void apply_init_to_context(SensorPopupContext* ctx, const SensorPopupInit
   ctx->editable_requested_range = SensorHistoryRange::Day24;
   ctx->forecast_entity = init.editable ? String() : init.forecast_entity;
   ctx->today = !init.editable && init.today;
+  ctx->gaps = !init.editable && init.gaps;
+  ctx->gap_mask.clear();
+  ctx->gap_mask_start = 0;
+  ctx->gap_mask_period_s = 0;
   if (init.editable) {
     show_header_value(ctx, editable_display_number(editable_value), editable_display_unit(editable_value));
     apply_editable_icon_color(ctx, editable_value);
@@ -3420,38 +3433,31 @@ static void apply_history_payload(SensorPopupContext* ctx, const char* payload) 
   const int64_t now_s = static_cast<int64_t>(time(nullptr));
   const int32_t period_s = static_cast<int32_t>(payload_period_minutes) * 60;
   const uint64_t given_start = extract_epoch(doc["range_start"]);
+  const int64_t history_start =
+      given_start ? static_cast<int64_t>(given_start) : now_s - static_cast<int64_t>(count) * period_s;
+  // With gaps, the 24H (statistics) keeps which periods had a value: 1H and 6H
+  // (state changes, where an empty minute only means no change) take their
+  // gaps from it (graph_gaps.h).
+  if (ctx->gaps && !ctx->editable && ctx->history_range == SensorHistoryRange::Day24 &&
+      period_s >= graph_gaps::kStatisticsPeriodS) {
+    graph_gaps::value_mask(plot_values, period_s, ctx->gap_mask);
+    ctx->gap_mask_start = history_start;
+    ctx->gap_mask_period_s = period_s;
+  }
   const bool day_axis = ctx->today && !ctx->editable && ctx->history_range == SensorHistoryRange::Day24 &&
                         period_s > 0 && graph_today::local_day(now_s, day_start, day_end) &&
-                        graph_today::window(count,
-                                            given_start ? static_cast<int64_t>(given_start)
-                                                        : now_s - static_cast<int64_t>(count) * period_s,
-                                            period_s, day_start, day_end, day);
+                        graph_today::window(count, history_start, period_s, day_start, day_end, day);
   if (day_axis) {
     graph_today::drop_before(plot_values, day);
     count = plot_values.size();
   }
 
-  // Fill gaps as HA does: carry the last valid value into missing buckets,
-  // including filling the prefix with the first valid value.
-  size_t first_numeric = count;
-  for (size_t i = 0; i < count; ++i) {
-    if (isfinite(plot_values[i])) {
-      first_numeric = i;
-      break;
-    }
-  }
-  if (!ctx->editable && first_numeric < count) {
-    float last = plot_values[first_numeric];
-    for (size_t i = 0; i < first_numeric; ++i) {
-      plot_values[i] = last;
-    }
-    for (size_t i = first_numeric + 1; i < count; ++i) {
-      if (!isfinite(plot_values[i])) {
-        plot_values[i] = last;
-      } else {
-        last = plot_values[i];
-      }
-    }
+  // Missing buckets: joined as HA does, or left empty where the sensor had
+  // no value when its tile asks for gaps (graph_gaps.h). An editable value's
+  // history keeps its own gaps.
+  if (!ctx->editable) graph_gaps::fill(plot_values, period_s, ctx->gaps);
+  if (ctx->gaps && !ctx->editable && period_s < graph_gaps::kStatisticsPeriodS) {
+    graph_gaps::apply_mask(plot_values, history_start, period_s, ctx->gap_mask, ctx->gap_mask_start, ctx->gap_mask_period_s);
   }
 
   if (day_axis) {

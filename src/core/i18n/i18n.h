@@ -955,6 +955,11 @@ struct Strings {
   // The Energy tile's third display choice: its bars over daylight hours only
   // (types/energy/bar_hours.h).
   const char* energy_bars_daylight;
+  // The Sensor graph's hours without a value (types/sensor/graph_gaps.h): the
+  // choice's label, joined, and a gap.
+  const char* sensor_graph_no_value;
+  const char* sensor_graph_join;
+  const char* sensor_graph_gap;
 };
 
 // Locale-specific display rules and short runtime strings shared by

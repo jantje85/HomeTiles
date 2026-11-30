@@ -116,15 +116,16 @@ assert.ok(layout.includes('(Number(type) === 14 && (Number(mode) === 2 || Number
 // ---- The words ------------------------------------------------------------------
 const i18nH = read('src/core/i18n/i18n.h');
 assert.ok(i18nH.includes('  const char* sensor_graph_today;\n  // The Energy tile\'s third display choice'), 'a new string after the last one');
-assert.ok(i18nH.includes('  const char* energy_bars_daylight;\n};'));
+// The Sensor graph's gap texts follow it (test-sensor-graph-gaps.mjs).
+assert.ok(i18nH.includes('  const char* energy_bars_daylight;\n  // The Sensor graph\'s hours without a value'));
 const i18n = read('src/core/i18n/i18n.cpp');
 const words = {De: 'Tageslicht', En: 'Daylight', Fr: 'Journée', Pl: 'Dzień', Cs: 'Den', Es: 'Horas de luz', Sk: 'Deň', Ru: 'Световой день'};
 for (const [lang, word] of Object.entries(words)) {
   const start = i18n.indexOf(`static const Strings kStrings${lang} = {`);
   assert.ok(start >= 0, lang);
   const end = i18n.indexOf('\n};', start);
-  const body = i18n.slice(start, end);
-  assert.ok(body.trimEnd().endsWith(`"${word}",`), `${lang}: "${word}" last`);
+  const texts = [...i18n.slice(start, end).matchAll(/^\s*"((?:[^"\\]|\\.)*)",\s*$/gm)].map((m) => m[1]);
+  assert.equal(texts[texts.length - 4], word, `${lang}: "${word}" before the three gap texts`);
 }
 
 console.log('Energy bars daylight hours: OK');

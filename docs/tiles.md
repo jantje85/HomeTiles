@@ -35,7 +35,7 @@ These types show or control a Home Assistant entity.
 
 ### Sensor
 
-Shows a numeric or text-valued `sensor.*` entity. Configure the unit, decimals, and value size. **Display mode** adds a gauge, a graph (**Range**: the last 24 hours, or **Today** from midnight to now on an axis of the whole day, so a daily counter no longer drops to 0 mid-graph; its popup's **24H** button then reads **Today** and shows the same day), a bar, an arc, or a ring below the header with a minimum and maximum: filled, as a line, or striped, with the value in the header or inside the arc or ring.
+Shows a numeric or text-valued `sensor.*` entity. Configure the unit, decimals, and value size. **Display mode** adds a gauge, a graph (**Range**: the last 24 hours, or **Today** from midnight to now on an axis of the whole day, so a daily counter no longer drops to 0 mid-graph; its popup's **24H** button then reads **Today** and shows the same day; **No value**: **Join** carries the last value through the hours the sensor had none, as Home Assistant's graphs do, **Gap** leaves them empty, on the tile and in its popup, for example a flow temperature that is unavailable while a heat pump stands still; with Gap, only the newest 10 minutes, which Home Assistant has not compiled into statistics yet, keep the line, and the popup's 1H and 6H take their gaps from its 24H), a bar, an arc, or a ring below the header with a minimum and maximum: filled, as a line, or striped, with the value in the header or inside the arc or ring.
 
 <div class="ht-type-shots ht-type-pair" markdown>
 <div class="ht-type-stack" markdown>

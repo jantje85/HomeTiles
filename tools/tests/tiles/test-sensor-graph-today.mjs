@@ -21,11 +21,12 @@ const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 const look = read('src/types/sensor/sensor_look.h');
 assert.match(look, /\bkGraphToday = 15,/, 'Today is display mode 15, after the looks');
 assert.ok(look.includes('inline constexpr uint8_t kLastLook = kTickRingHead;'), 'the looks end at 14');
-assert.ok(look.includes('inline constexpr uint8_t kLastMode = kGraphToday;'), 'every stored mode up to 15');
+// Modes 16 and 17 (the graph with gaps) follow it (test-sensor-graph-gaps.mjs).
+assert.ok(look.includes('inline constexpr uint8_t kLastMode = kGraphTodayGaps;'), 'every stored mode up to 17');
 assert.ok(look.includes('inline bool is_look(uint8_t mode) { return mode >= kLevelSide && mode <= kLastLook; }'),
   'Today is no look');
-assert.ok(look.includes('inline bool is_graph(uint8_t mode) { return mode == kGraph || mode == kGraphToday; }'),
-  'both graph ranges are graphs');
+assert.match(look, /inline bool is_graph\(uint8_t mode\) \{\s*return mode == kGraph \|\| mode == kGraphToday \|\| mode == kGraphGaps \|\| mode == kGraphTodayGaps;\s*\}/,
+  'both graph ranges are graphs, joined or with gaps');
 
 // ---- The window of today's buckets ----------------------------------------
 const windowOut = compileAndRun({label: 'Graph today window', harness: String.raw`
@@ -92,6 +93,7 @@ const harness = String.raw`
 #include "src/core/json_scan.h"
 #include "src/types/sensor/graph_today.h"
 #include "src/types/sensor/sensor_look.h"
+#include "src/types/sensor/graph_gaps.h"
 
 struct String {
   std::string text;
@@ -245,7 +247,7 @@ const html = read('src/types/sensor/web_html.cpp');
 assert.match(html, /const SwitchChoice spans\[\] = \{\{"0", tr\.sensor_graph_last_day\}, \{"1", tr\.sensor_graph_today\}\};\s*append_switch_choice\(html, tab_id, "sensor_span", tr\.sensor_graph_span, spans, 2\);/,
   'a Range choice: Last 24 h or Today');
 const editor = read('src/types/sensor/admin-editor.js');
-assert.ok(editor.includes("const SENSOR_LAYOUT_FIELDS = ['sensor_layout', 'sensor_form', 'sensor_orientation', 'sensor_ring', 'sensor_place', 'sensor_span'];"),
+assert.ok(editor.includes("const SENSOR_LAYOUT_FIELDS = ['sensor_layout', 'sensor_form', 'sensor_orientation', 'sensor_ring', 'sensor_place', 'sensor_span', 'sensor_gaps'];"),
   'the range is one of the choices');
 assert.ok(editor.includes("row('sensor_span', graph);"), 'the range only with the graph');
 const ctx = {Number, Object, String, Array};
@@ -257,16 +259,16 @@ assert.equal(ctx.toMode({layout: 1, span: 0}), 2, 'graph + Last 24 h = 2');
 assert.equal(ctx.toChoices(15).layout, 1);
 assert.equal(ctx.toChoices(15).span, 1);
 assert.equal(ctx.toChoices(2).span, 0);
-for (let mode = 0; mode <= 15; ++mode) assert.equal(ctx.toMode(ctx.toChoices(mode)), mode, `mode ${mode} round trip`);
+for (let mode = 0; mode <= 17; ++mode) assert.equal(ctx.toMode(ctx.toChoices(mode)), mode, `mode ${mode} round trip`);
 // The preview treats both ranges as the graph.
-assert.match(read('src/web/admin/tiles/live-preview.js'), /const sensorGraph = type === '1' && \(sensorMode === '2' \|\| sensorMode === '15' \|\|/);
+assert.match(read('src/web/admin/tiles/live-preview.js'), /const sensorGraph = type === '1' && \(\['2', '15', '16', '17'\]\.includes\(sensorMode\) \|\|/);
 assert.match(read('src/web/admin/tiles/layout.js'),
-  /const sensorGraph = \(\(Number\(type\) === 1 && \(Number\(mode\) === 2 \|\| Number\(mode\) === 15\)\) \|\| \(Number\(type\) === 14 && \(Number\(mode\) === 2 \|\| Number\(mode\) === 3\)\)\) && !halfHeight;/);
+  /const sensorGraph = \(\(Number\(type\) === 1 && \[2, 15, 16, 17\]\.includes\(Number\(mode\)\)\) \|\| \(Number\(type\) === 14 && \(Number\(mode\) === 2 \|\| Number\(mode\) === 3\)\)\) && !halfHeight;/);
 
 // Texts in all 8 languages, appended after the Energy summary's; the Energy
 // tile's Daylight (2026-11-27) follows them.
 const i18nH = read('src/core/i18n/i18n.h');
-assert.match(i18nH, /const char\* energy_summary_saved;(?:\s*\/\/[^\n]*)*\s*const char\* sensor_graph_span;\s*const char\* sensor_graph_last_day;\s*const char\* sensor_graph_today;\s*(?:\/\/[^\n]*\s*)*const char\* energy_bars_daylight;\s*\};/);
+assert.match(i18nH, /const char\* energy_summary_saved;(?:\s*\/\/[^\n]*)*\s*const char\* sensor_graph_span;\s*const char\* sensor_graph_last_day;\s*const char\* sensor_graph_today;\s*(?:\/\/[^\n]*\s*)*const char\* energy_bars_daylight;\s*(?:\/\/[^\n]*\s*)*const char\* sensor_graph_no_value;/);
 const i18n = read('src/core/i18n/i18n.cpp');
 const expected = {
   De: ['Zeitraum', 'Letzte 24 h', 'Heute'], En: ['Range', 'Last 24 h', 'Today'],
@@ -279,7 +281,7 @@ for (const [lang, words] of Object.entries(expected)) {
   assert.ok(start >= 0, lang);
   const table = i18n.slice(start, i18n.indexOf('\n};', start));
   const texts = [...table.matchAll(/^\s*"((?:[^"\\]|\\.)*)",\s*$/gm)].map((m) => m[1]);
-  assert.deepEqual(texts.slice(-4, -1), words, `${lang}: the range texts, then Daylight`);
+  assert.deepEqual(texts.slice(-7, -4), words, `${lang}: the range texts, then Daylight and the gap texts`);
 }
 
 console.log('Sensor graph today: yesterday dropped, the day axis, the Range choice');

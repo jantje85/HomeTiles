@@ -61,7 +61,8 @@ if (out !== null) assert.equal(out.trim(), 'ok');
 const header = read('src/ui/popups/sensor/sensor_popup.h');
 assert.match(header, /bool today = false;/, 'SensorPopupInit.today');
 const sensorRenderer = read('src/types/sensor/renderer.cpp');
-assert.match(sensorRenderer, /if \(tile\.type == TILE_SENSOR\) data->today = tile\.sensor_display_mode == sensor_look::kGraphToday;/);
+// Both Today modes, joined or with gaps (test-sensor-graph-gaps.mjs).
+assert.match(sensorRenderer, /if \(tile\.type == TILE_SENSOR\) \{\s*data->today = sensor_look::graph_today\(tile\.sensor_display_mode\);/);
 assert.match(sensorRenderer, /init\.today = data->today;/);
 
 // ---- The popup ---------------------------------------------------------------
@@ -78,7 +79,7 @@ assert.doesNotMatch(popup, /lv_label_set_text\(label, "24H"\);/);
 const apply = fn(popup, 'apply_history_payload');
 const dayAt = apply.indexOf('const bool day_axis = ctx->today && !ctx->editable && ctx->history_range == SensorHistoryRange::Day24 &&');
 const dropAt = apply.indexOf('graph_today::drop_before(plot_values, day);');
-const fillAt = apply.indexOf('// Fill gaps as HA does');
+const fillAt = apply.indexOf('graph_gaps::fill(plot_values, period_s, ctx->gaps);');
 const layAt = apply.indexOf('graph_today::lay_out(plot_values, day);');
 const forecastAt = apply.indexOf('if (!ctx->editable && !day_axis && forecast_range(ctx->history_range)) {');
 assert.ok(dayAt > 0 && dropAt > dayAt && fillAt > dropAt && layAt > fillAt && forecastAt > layAt,

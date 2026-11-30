@@ -770,6 +770,9 @@ static const Strings kStringsDe = {
     "Letzte 24 h",
     "Heute",
     "Tageslicht",
+    "Ohne Wert",
+    "Verbinden",
+    "Lücke",
 };
 
 static const Strings kStringsEn = {
@@ -1535,6 +1538,9 @@ static const Strings kStringsEn = {
     "Last 24 h",
     "Today",
     "Daylight",
+    "No value",
+    "Join",
+    "Gap",
 };
 
 static const Strings kStringsFr = {
@@ -2300,6 +2306,9 @@ static const Strings kStringsFr = {
     "Dernières 24 h",
     "Aujourd'hui",
     "Journée",
+    "Sans valeur",
+    "Relier",
+    "Trou",
 };
 
 static const LocaleProfile kLocaleDe = {
@@ -3483,6 +3492,9 @@ static const Strings kStringsPl = {
     "Ostatnie 24 h",
     "Dzisiaj",
     "Dzień",
+    "Brak wartości",
+    "Połącz",
+    "Przerwa",
 };
 
 static const Strings kStringsCs = {
@@ -4218,6 +4230,9 @@ static const Strings kStringsCs = {
     "Posledních 24 h",
     "Dnes",
     "Den",
+    "Bez hodnoty",
+    "Spojit",
+    "Mezera",
 };
 
 static const Strings kStringsEs = {
@@ -4953,6 +4968,9 @@ static const Strings kStringsEs = {
     "Últimas 24 h",
     "Hoy",
     "Horas de luz",
+    "Sin valor",
+    "Unir",
+    "Hueco",
 };
 
 static const Strings kStringsSk = {
@@ -5688,6 +5706,9 @@ static const Strings kStringsSk = {
     "Posledných 24 h",
     "Dnes",
     "Deň",
+    "Bez hodnoty",
+    "Spojiť",
+    "Medzera",
 };
 
 static const Strings kStringsRu = {
@@ -6452,6 +6473,9 @@ static const Strings kStringsRu = {
     "Последние 24 ч",
     "Сегодня",
     "Световой день",
+    "Нет значения",
+    "Соединить",
+    "Разрыв",
 };
 
 static const LocaleProfile kLocalePl = {

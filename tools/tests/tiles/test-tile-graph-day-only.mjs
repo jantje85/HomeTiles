@@ -33,6 +33,7 @@ const harness = String.raw`
 #include "src/core/json_scan.h"
 #include "src/types/sensor/graph_today.h"
 #include "src/types/sensor/sensor_look.h"
+#include "src/types/sensor/graph_gaps.h"
 
 // The few Arduino String members the renderer's helpers use.
 struct String {

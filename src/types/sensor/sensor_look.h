@@ -37,13 +37,28 @@ enum Mode : uint8_t {
   // (graph_today.h; user 2026-11-27, the Energy page's Solar today and
   // Battery graphs).
   kGraphToday = 15,
+  // The graph (last 24 h, today) with the hours without a value left empty
+  // instead of joined (graph_gaps.h; user 2026-11-28, the Climate page's
+  // Flow graph while the heat pump makes hot water or stands still).
+  kGraphGaps = 16,
+  kGraphTodayGaps = 17,
 };
 inline constexpr uint8_t kLastLook = kTickRingHead;
-inline constexpr uint8_t kLastMode = kGraphToday;
+inline constexpr uint8_t kLastMode = kGraphTodayGaps;
 
 inline bool is_look(uint8_t mode) { return mode >= kLevelSide && mode <= kLastLook; }
-// The graph in either range: the last 24 h or today.
-inline bool is_graph(uint8_t mode) { return mode == kGraph || mode == kGraphToday; }
+// The graph in either range (the last 24 h or today), joined or with gaps.
+inline bool is_graph(uint8_t mode) {
+  return mode == kGraph || mode == kGraphToday || mode == kGraphGaps || mode == kGraphTodayGaps;
+}
+// The graph scoped to today (graph_today.h).
+inline bool graph_today(uint8_t mode) { return mode == kGraphToday || mode == kGraphTodayGaps; }
+// The graph leaving the hours without a value empty (graph_gaps.h).
+inline bool leaves_gaps(uint8_t mode) { return mode == kGraphGaps || mode == kGraphTodayGaps; }
+// The graph's mode for its range and its gaps.
+inline uint8_t graph_mode(bool today, bool gaps) {
+  return gaps ? (today ? kGraphTodayGaps : kGraphGaps) : (today ? kGraphToday : kGraph);
+}
 // The value sits in the arc or ring; the head shows the title alone,
 // right-aligned (lab: "nur Titel oben rechtsbündig").
 inline bool value_inside(uint8_t mode) {

@@ -233,6 +233,9 @@ struct SensorEventData {
   String forecast_entity;
   // A graph scoped to today: so is the popup's 24H (graph_today.h).
   bool today = false;
+  // A graph leaving the hours without a value empty: so does the popup
+  // (graph_gaps.h).
+  bool gaps = false;
 };
 
 static bool is_disabled_token(const String& value);
@@ -304,6 +307,7 @@ static void sensor_popup_click_cb(lv_event_t* e) {
   init.icon_colors = data->icon_colors;
   init.forecast_entity = data->forecast_entity;
   init.today = data->today;
+  init.gaps = data->gaps;
   if (init.editable) {
     const EditableValue value = parse_editable_value(haBridgeConfig.findEditableValue(data->entity_id));
     init.value = value.state; init.unit = value.unit;
@@ -694,7 +698,10 @@ lv_obj_set_style_bg_grad_dir(card, LV_GRAD_DIR_NONE, LV_PART_MAIN | LV_STATE_PRE
       data->view_id = tile.view_id;
     }
     if (tile.type == TILE_SENSOR) data->forecast_entity = tile.flow_entities;
-    if (tile.type == TILE_SENSOR) data->today = tile.sensor_display_mode == sensor_look::kGraphToday;
+    if (tile.type == TILE_SENSOR) {
+      data->today = sensor_look::graph_today(tile.sensor_display_mode);
+      data->gaps = sensor_look::leaves_gaps(tile.sensor_display_mode);
+    }
 
     const lv_event_code_t popup_event =
         (getTilePopupOpenMode(tile) == TILE_POPUP_OPEN_SHORT_PRESS)

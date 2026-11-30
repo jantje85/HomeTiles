@@ -31,7 +31,7 @@ for (const [name, id] of Object.entries(ids)) {
 // The last look; the graph scoped to today (15) follows the looks
 // (test-sensor-graph-today.mjs).
 assert.ok(look.includes('inline constexpr uint8_t kLastLook = kTickRingHead;'), 'the last look');
-assert.ok(look.includes('inline constexpr uint8_t kLastMode = kGraphToday;'), 'the last stored mode');
+assert.ok(look.includes('inline constexpr uint8_t kLastMode = kGraphTodayGaps;'), 'the last stored mode');
 const config = read('src/tiles/config/tile_config.cpp');
 assert.equal((config.match(/<= sensor_look::kLastMode\) \? in\./g) || []).length, 3, 'pack and unpack keep every look');
 assert.ok(read('src/types/sensor/web_handler.cpp').includes('if (mode >= 0 && mode <= sensor_look::kLastMode) tile.sensor_display_mode'),

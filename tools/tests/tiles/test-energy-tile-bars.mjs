@@ -96,7 +96,7 @@ assert.ok(read('src/web/admin/tiles/editor.js').includes(
 assert.ok(read('src/web/admin/tiles/import-export.js').includes(
   "fd.append('sensor_display_mode', [2, 3].includes(Number(tile.sensor_display_mode)) ? String(tile.sensor_display_mode) : '0');"), 'import and paste');
 assert.ok(read('src/web/admin/tiles/layout.js').includes(
-  'const sensorGraph = ((Number(type) === 1 && (Number(mode) === 2 || Number(mode) === 15)) || (Number(type) === 14 && (Number(mode) === 2 || Number(mode) === 3))) && !halfHeight;'),
+  'const sensorGraph = ((Number(type) === 1 && [2, 15, 16, 17].includes(Number(mode))) || (Number(type) === 14 && (Number(mode) === 2 || Number(mode) === 3))) && !halfHeight;'),
   'the previews\' header (a Sensor graph scoped to today is 15, test-sensor-graph-today.mjs; Energy Daylight 3)');
 const css = read('src/web/assets/admin.css');
 assert.equal((css.match(/\.tile\.energy\.sensor-graph/g) || []).length, (css.match(/\.tile\.sensor\.sensor-graph/g) || []).length,

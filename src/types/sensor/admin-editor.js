@@ -60,11 +60,12 @@
   // stored Tile::sensor_display_mode (sensor_look.h). Layout 0 value,
   // 1 graph, 2 bar, 3 ring, 4 the old gauge; Form 0 fill or line, 1 stripes;
   // Orientation 0 horizontal, 1 upright; Ring 0 open, 1 closed; Value 0 in
-  // the head, 1 inside the ring; Range (the graph's) 0 the last 24 h, 1 today.
-  const SENSOR_LAYOUT_FIELDS = ['sensor_layout', 'sensor_form', 'sensor_orientation', 'sensor_ring', 'sensor_place', 'sensor_span'];
+  // the head, 1 inside the ring; Range (the graph's) 0 the last 24 h, 1 today;
+  // No value (the graph's, graph_gaps.h) 0 joined, 1 a gap.
+  const SENSOR_LAYOUT_FIELDS = ['sensor_layout', 'sensor_form', 'sensor_orientation', 'sensor_ring', 'sensor_place', 'sensor_span', 'sensor_gaps'];
 
   function sensorModeFromChoices(c) {
-    if (c.layout === 1) return c.span ? 15 : 2;
+    if (c.layout === 1) return c.gaps ? (c.span ? 17 : 16) : (c.span ? 15 : 2);
     if (c.layout === 4) return 1;
     if (c.layout === 2) return 3 + (c.form ? 2 : 0) + (c.orientation ? 1 : 0);
     if (c.layout === 3) {
@@ -76,10 +77,12 @@
 
   function sensorChoicesFromMode(mode) {
     mode = Number(mode) || 0;
-    const c = {layout: 0, form: 0, orientation: 0, ring: 0, place: 1, span: 0};
+    const c = {layout: 0, form: 0, orientation: 0, ring: 0, place: 1, span: 0, gaps: 0};
     if (mode === 1) c.layout = 4;
     else if (mode === 2) c.layout = 1;
     else if (mode === 15) Object.assign(c, {layout: 1, span: 1});
+    else if (mode === 16) Object.assign(c, {layout: 1, gaps: 1});
+    else if (mode === 17) Object.assign(c, {layout: 1, span: 1, gaps: 1});
     else if (mode >= 3 && mode <= 6) Object.assign(c, {layout: 2, form: mode >= 5 ? 1 : 0, orientation: (mode - 3) % 2});
     else if (mode >= 7 && mode <= 10) Object.assign(c, {layout: 3, form: mode >= 9 ? 1 : 0, place: (mode - 7) % 2});
     else if (mode === 11 || mode === 12) Object.assign(c, {layout: 3, ring: 1, form: mode - 11, place: 1});
@@ -92,7 +95,7 @@
   function setSensorLayoutChoices(tab, mode, gauge) {
     const c = sensorChoicesFromMode(mode);
     const values = {sensor_layout: c.layout, sensor_form: c.form, sensor_orientation: c.orientation,
-      sensor_ring: c.ring, sensor_place: c.place, sensor_span: c.span};
+      sensor_ring: c.ring, sensor_place: c.place, sensor_span: c.span, sensor_gaps: c.gaps};
     for (const field of SENSOR_LAYOUT_FIELDS) {
       const select = document.getElementById(tab + '_' + field);
       if (select) select.value = String(values[field]);
@@ -107,7 +110,7 @@
     const read = field => Number(document.getElementById(tab + '_' + field)?.value || 0);
     const mode = String(sensorModeFromChoices({layout: read('sensor_layout'), form: read('sensor_form'),
       orientation: read('sensor_orientation'), ring: read('sensor_ring'), place: read('sensor_place'),
-      span: read('sensor_span')}));
+      span: read('sensor_span'), gaps: read('sensor_gaps')}));
     const select = document.getElementById(tab + '_sensor_display_mode');
     if (select && String(select.value) !== mode) {
       select.value = mode;
@@ -137,6 +140,7 @@
     };
     const graph = c.layout === 1, bar = c.layout === 2, ring = c.layout === 3, gauge = c.layout === 4;
     row('sensor_span', graph);
+    row('sensor_gaps', graph);
     row('sensor_form', bar || ring);
     row('sensor_orientation', bar);
     row('sensor_ring', ring);

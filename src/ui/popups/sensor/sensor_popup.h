@@ -31,9 +31,12 @@ struct SensorPopupInit {
   // An entity whose state holds the coming values (sensor_forecast.h): the
   // 24H and 6H graphs show half measured, half forecast. Empty: history only.
   String forecast_entity;
-  // A Sensor graph tile scoped to today (sensor_look::kGraphToday): the 24H
+  // A Sensor graph tile scoped to today (sensor_look::graph_today): the 24H
   // button reads Today and shows midnight to now on the whole day.
   bool today = false;
+  // A Sensor graph tile leaving the hours without a value empty
+  // (sensor_look::leaves_gaps, graph_gaps.h): so does the popup.
+  bool gaps = false;
 };
 
 // Ordinary HA sensors with textual states use the same discrete history view
