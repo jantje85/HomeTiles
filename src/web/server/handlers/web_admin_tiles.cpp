@@ -71,7 +71,7 @@ void appendKeyValueMapJson(String& out, const String& map) {
   bool first = true;
   int start = 0;
 
-  while (start < map.length()) {
+  while (start < static_cast<int>(map.length())) {
     int eqPos = map.indexOf('=', start);
     if (eqPos < 0) break;
 
