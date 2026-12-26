@@ -510,29 +510,3 @@ Plays a `.panim` pixel animation from the `/animations` folder of the microSD ca
 ### Empty { #empty }
 
 Keeps a cell free.
-
----
-
-## Additions in this fork { #fork-additions }
-
-**Sensor graph, Range.** **Last 24 h**, or **Today** from midnight to now on an axis of the whole day, so a daily counter no longer drops to 0 mid-graph; its popup's **24H** button then reads **Today** and shows the same day.
-
-**Sensor graph, No value.** **Join** carries the last value through the hours the sensor had none, as Home Assistant's graphs do. **Gap** leaves them empty, on the tile and in its popup, for example a flow temperature that is unavailable while a heat pump stands still.
-
-**Sensor, Tap opens.** Instead of its own popup, the tile can open another tile's popup in any folder, a Camera tile in full screen, or a Weather tile's popup on today's hours (**By hour**). Closing it returns to the page you tapped on. If the chosen tile no longer exists, the tile opens its own popup. Tiles on the screensaver always open their own popup.
-
-**Sensor, Forecast entity.** An entity whose state holds the coming values as `<epoch>|<minutes>|<value×1000>,…`, for example `1795707000|15|554,559,567`: from 16:30, every 15 minutes, 0.554, 0.559 and 0.567. **24H** and **6H** then show half their span measured and the next half forecast, dotted. A state holds at most 255 characters.
-
-**Energy.** **Display: Daylight** shows only the hours from one hour before sunrise to one hour after sunset (without sun times 06:00-20:00). A source counted in MWh or Wh is shown in kWh, on the tile and in its popup.
-
-**Power Flow, Rules.** The rules color the battery node by its charge in percent. It stays pink while it charges; without rules or a known charge it is teal.
-
-**Weather popup.** Tapping the tile always opens the days. In today's hours the forecast is dotted, and with a **Temperature sensor** the hours up to now show the measured temperature as a solid line.
-
-### Energy Summary { #energy-summary }
-
-Today's energy and costs in three columns: where the energy **came from**, where it **went**, and the **cost today** (net cost, bought and sold, the price paid per kWh against the market average, and what solar and battery saved). At least 4 x 2 cells.
-
-One Home Assistant entity holds all figures in its state, for example `v1|17.67,15.76,19.94|14.01,18,15.9,5.45|6.88,1.01,0.3301,5.40`: solar, battery and grid in kWh; house, heat pump, battery and grid sold in kWh; then bought and sold in EUR, the market price in EUR/kWh and the saving in EUR. An empty field shows a dash; any other form shows the tile as unavailable.
-
-**Cost history:** a tap opens the Energy popup of an Energy Dashboard source on **Month**, a bar per day. The default `grid_total_cost` is the grid's net cost.
