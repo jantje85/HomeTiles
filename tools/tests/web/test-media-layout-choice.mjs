@@ -24,7 +24,7 @@ assert.ok(read('src/types/switch/admin.js').includes("'media_layout'"), 'segment
 const admin = read('src/types/media/admin.js');
 assert.ok(admin.includes("if (layout) layout.value = Number(data.sensor_display_mode) === 1 ? '1' : '0';"), 'load');
 assert.ok(admin.includes("formData.append('media_layout', document.getElementById(prefix + '_media_layout')?.value === '1' ? '1' : '0');"), 'save');
-assert.match(admin, /if \(layout\) layout\.value = '0';\s*if \(typeof syncSwitchChoices === 'function'\) syncSwitchChoices\(tab\);\s*\}/, 'reset');
+assert.match(admin, /if \(layout\) layout\.value = '0';\s*mediaTileSetOptions\(tab, 0\);\s*if \(typeof syncSwitchChoices === 'function'\) syncSwitchChoices\(tab\);\s*\}/, 'reset');
 assert.match(read('src/web/admin/tiles/editor.js'),
   /bindLive\(document\.getElementById\(prefix \+ '_media_layout'\), 'change', 'mediaLayout', \(\) => \{ updateDraft\(tab\); scheduleAutoSave\(tab\); \}\);/,
   'editor binds media_layout to the draft and autosave');
@@ -56,11 +56,13 @@ const header = read('src/core/i18n/i18n.h');
 const structBody = header.slice(header.indexOf('struct Strings {'), header.indexOf('\n};', header.indexOf('struct Strings {')));
 const declared = [...structBody.matchAll(/const char\* (\w+);/g)].map(match => match[1]);
 // Only later texts follow them: the Localization week start label and the
-// Settings System name (both 2026-10-29), the Power flow Rules hint, the
-// Sensor's "Tap opens" texts and the Weather hours target (2026-11-24), the
-// Sensor's forecast entity texts (2026-11-26), the Energy tile's Daylight bars
-// (2026-11-27), the Sensor graph's gap texts (2026-11-30).
-const after = ['week_start_label', 'settings_system', 'tile_rules_power_flow_hint', 'sensor_tap_opens',
+// Settings System name (both 2026-10-29), the Media tile's extra controls
+// (#159, 2026-12-11), the Audio page, the wake sounds and the timer's rows
+// (2026-12-13), the Display page's Advanced group (2026-12-16) and its Night
+// mode (#75, 2026-12-25).
+const after = ['week_start_label', 'settings_system',
+  // This fork's texts, before upstream's newer ones.
+  'tile_rules_power_flow_hint', 'sensor_tap_opens',
   'sensor_tap_own_popup', 'sensor_tap_opens_hint', 'weather_view_by_hour', 'sensor_forecast_entity',
   'sensor_forecast_none', 'sensor_forecast_entity_hint', 'tile_type_energy_summary', 'energy_summary_entity_hint',
   'energy_summary_cost_source', 'energy_summary_came_from', 'energy_summary_went_to', 'energy_summary_cost_today',
@@ -68,7 +70,15 @@ const after = ['week_start_label', 'settings_system', 'tile_rules_power_flow_hin
   'energy_summary_grid', 'energy_summary_house', 'energy_summary_heat_pump', 'energy_summary_grid_sold',
   'energy_summary_bought', 'energy_summary_sold', 'energy_summary_paid_per_kwh', 'energy_summary_market',
   'energy_summary_saved', 'sensor_graph_span', 'sensor_graph_last_day', 'sensor_graph_today',
-  'energy_bars_daylight', 'sensor_graph_no_value', 'sensor_graph_join', 'sensor_graph_gap'];
+  'energy_bars_daylight', 'sensor_graph_no_value', 'sensor_graph_join', 'sensor_graph_gap',
+  'media_tile_extras', 'media_tile_volume', 'media_tile_more',
+  'camera_action', 'camera_action_none', 'audio_title', 'audio_speakers', 'audio_role_notify', 'audio_this_panel',
+  'audio_panel_short', 'audio_own_speaker', 'audio_add_speaker', 'audio_none', 'audio_panel_speaker',
+  'audio_max_volume', 'assist_title', 'assist_listening', 'audio_role_assist', 'audio_wake_word', 'audio_sound_off',
+  'audio_role_duck', 'audio_tones', 'audio_strength', 'audio_test', 'audio_wake_two', 'audio_wake_ping',
+  'audio_wake_three', 'audio_role_wake', 'audio_timer', 'audio_timer_volume',
+  'settings_advanced', 'settings_popup_close', 'settings_night', 'settings_night_normal', 'settings_night_dim',
+  'settings_night_off', 'settings_night_start', 'settings_night_end', 'settings_night_touch', 'settings_night_after'];
 assert.deepEqual(declared.slice(-fields.length - after.length, -after.length), fields, 'the media texts end the Strings schema');
 assert.deepEqual(declared.slice(-after.length), after);
 const i18n = read('src/core/i18n/i18n.cpp');

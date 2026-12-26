@@ -142,7 +142,7 @@ assert.equal((service.match(/config\.sub_sample = jpegSubsampling\(\);/g) || [])
 assert.match(service, /constexpr bool kDefaultIsStrip = kMode\.frame_height > kMode\.frame_width;/);
 assert.match(service, /bool windowWanted\(\) \{ return \(statusRotate\(\) != 0\) != kDefaultIsStrip; \}/);
 assert.match(service, /return sensor\.loadDefaultMode\(kMode\.mirror, turned\);/);
-assert.match(service, /const bool turned = windowWanted\(\);\s*err = loadSensorMode\(g_sensor, turned\);/);
+assert.match(service, /const bool turned = windowWanted\(\);[\s\S]{0,400}?err = loadSensorMode\(g_sensor, turned\);/);
 assert.match(svc('runStream'), /if \(!ensureSensor\(true\) \|\| !ensureSensorWindow\(\)\) \{/);
 assert.match(service, /if \(!ensureSensorWindow\(\)\) \{\s*\*detail = Detail::SensorInitFailed;/);
 assert.match(service, /if \(g_stream_running\.load\(\) && windowWanted\(\) != windowTurned\(\)\) g_stream_wanted\.store\(false\);/);
@@ -254,7 +254,7 @@ assert.doesNotMatch(connect, /options\.stop|send_timeout/,
   'The display stream keeps one uninterrupted connect select() and no send timeout');
 assert.match(bodyOf(cameraStream, 'socket_send_all'), /tcp_ack::sendAll\(fd, source, bytes, camera_stop_requested, nullptr\)/,
   'No deadline: EAGAIN stays an error for the display stream');
-assert.match(bodyOf(cameraStream, 'socket_receive_exact'), /tcp_ack::receiveExact\(fd, destination, bytes, camera_stop_requested,\s*nullptr\)/);
+assert.match(bodyOf(cameraStream, 'socket_receive_exact'), /tcp_ack::receiveExact\(fd, destination, bytes, camera_stop_requested,\s*nullptr, 0, first_bytes_us\)/);
 assert.match(cameraStream, /tcp_ack::DmaHeadroomGuard dma_guard\(kMinCameraDmaHeadroomBytes,\s*kDmaHeadroomGraceMs\);/);
 assert.match(bodyOf(socketCpp, 'waitConnected'), /if \(options\.stop\) \{[\s\S]*if \(!options\.stop \|\| selected < 0\) return false;/,
   'Without a stop callback the connect wait is a single select()');

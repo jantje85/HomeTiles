@@ -69,6 +69,8 @@ ${strip(read('src/ui/popups/popup_open.cpp'))}
 ${strip(read('src/ui/shared/ui_pulse.h'))}
 ${strip(read('src/tiles/icons/mdi_bar_icons.h'))}
 ${strip(read('src/ui/shared/icon_lock_mark.h'))}
+// No head card over the popup here (card_cover.h).
+namespace card_cover { inline bool take_card_area(lv_area_t*) { return false; } }
 ${strip(read('src/ui/popups/popup_shell.cpp'))}
 ${strip(read('src/types/weather/widgets.h'))}
 ${strip(read('src/types/weather/tile_layout.h'))}
@@ -81,7 +83,7 @@ struct Tile{String title="Weather",sensor_entity="weather.home",icon_name="weath
 namespace weather_sensors { inline uint32_t mix_hash(const String&,const String&,uint32_t h){return h;} inline void apply_temperature(const String&,const String&,float&,bool&){} inline void append_humidity(const String&,String&){} }
 ${read('src/tiles/config/tile_config.h').match(/static constexpr uint8_t SENSOR_VALUE_FONT_MAX = \d+;/)[0]}
 namespace tile_icon_source { inline lv_obj_t* card_icon(lv_obj_t*) { return nullptr; } inline void refresh_card(lv_obj_t*, const Tile&) {} inline uint32_t popup_background(lv_obj_t*, uint32_t fallback) { return fallback; } inline void refresh_controls(lv_obj_t*) {} }
-constexpr int TILE_POPUP_OPEN_SHORT_PRESS=1;
+constexpr int TILE_POPUP_OPEN_SHORT_PRESS=1, TILE_POPUP_OPEN_NEVER=2;
 int getTilePopupOpenMode(const Tile&t){return t.popup_open_mode;}
 struct Logger{void println(const char*){}template<class... T>void printf(const char*,T...){}}Serial;
 struct Bridge{String findSensorName(const String&){return "Home";}String findEntityIcon(const String&){return "weather-sunny";}String findSensorUnit(const String&){return "";}String findSensorInitialValue(const String&){return "98";}String findSensorStateKind(const String&){return "number";}String findEditableValue(const String&){return "";}}haBridgeConfig;
@@ -118,6 +120,8 @@ void finish_weather_popup_open(){++completed_opens;g_weather_open_pending=false;
 int recolors=0;void apply_init_to_context(WeatherPopupContext*,const WeatherPopupInit&){++recolors;}
 void build_popup_ui(WeatherPopupContext*ctx,const WeatherPopupInit&){popup=create_popup_body([](lv_event_t*){hide_popup_shell(popup.card);},nullptr,0x223344);ctx->card=popup.card;ctx->overlay=popup.overlay;ctx->location_label=popup.title;ctx->icon_label=popup.icon;ctx->close_button=popup.close;}
 ${fn(read('src/ui/popups/weather/weather_popup.cpp'),'show_weather_popup')}
+// The tiles' shared header (corner_title): Weather and the graph tile.
+${strip(read('src/tiles/runtime/tile_header.h'))}
 ${strip(read('src/types/weather/renderer.cpp')).replace('render_weather_tile(', 'render_weather_tile_content(')}
 // Match grid finalization: apply the production surface styles after rendering.
 lv_obj_t* render_weather_tile(lv_obj_t* parent, int col, int row, const Tile& tile, uint8_t index, GridType grid_type) {
@@ -134,8 +138,10 @@ bool tileTypeIsEditableValue(int){return false;}
 struct EditableValue{String state,unit,kind;};EditableValue parse_editable_value(const String&){return {};}
 bool sensor_popup_should_use_state_history(const String&,const String&){return false;}
 void show_sensor_popup(const SensorPopupInit&){++sensor_opens;}void sensor_popup_prefetch_history(const String&){}void request_tile_graph_history(const char*){}void tile_graph_request_soon(){}
+// A built graph tile notes its entity (tile_graph_days.h).
+namespace tile_graph_days{void want(const char*,uint32_t){}}
+uint32_t millis(){return 0;}
 // The graph tile's header and area (types/sensor/renderer.cpp).
-${strip(read('src/tiles/runtime/tile_header.h'))}
 ${strip(read('src/tiles/runtime/tile_graph_box.h'))}
 ${strip(read('src/ui/shared/area_graph.h'))}
 ${strip(read('src/types/sensor/sensor_look.h'))}
@@ -187,6 +193,7 @@ ${strip(read('src/ui/shared/tabular_digits.h'))}
 ${strip(read('src/ui/shared/tabular_digits.cpp'))}
 ${strip(read('src/types/clock/clock_face.h'))}
 ${strip(read('src/types/text/text_options.h'))}
+${strip(read('src/types/timer/renderer.h'))}
 ${strip(read('src/web/server/render/web_admin_styles.cpp').split('void appendAdminStyles(')[0])}
 bool pressed=false;lv_point_t pointer{};bool measuring=false;int covered_draws=0;uint64_t flushed_pixels=0;
 int tile_draws=0, tile_style_changes=0;

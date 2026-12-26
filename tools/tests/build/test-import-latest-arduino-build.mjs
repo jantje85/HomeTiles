@@ -10,14 +10,14 @@ const {
 
 const releaseTargets = new Map([
   ['DEVICE_M5STACKS_TAB5', { key: 'm5stacks_tab5', siliconVariant: 'pre_v3' }],
-  ['DEVICE_WAVESHARE_4B', { key: 'waveshare_4b', siliconVariant: 'pre_v3' }],
+  ['DEVICE_WAVESHARE_4B', { key: 'waveshare_4b', siliconVariant: null }],
   ['DEVICE_WAVESHARE_TOUCH_LCD_4_3', {
     key: 'waveshare_touch_lcd_4_3',
     siliconVariant: null,
   }],
   ['DEVICE_WAVESHARE_TOUCH_LCD_7', {
     key: 'waveshare_touch_lcd_7',
-    siliconVariant: 'pre_v3',
+    siliconVariant: null,
   }],
   ['DEVICE_WAVESHARE_TOUCH_LCD_7B', {
     key: 'waveshare_touch_lcd_7b',
@@ -57,7 +57,7 @@ const releaseTargets = new Map([
   }],
   ['DEVICE_GUITION_JC4880P443_PORTRAIT', {
     key: 'guition_jc4880p443_portrait',
-    siliconVariant: 'pre_v3',
+    siliconVariant: null,
   }],
   ['DEVICE_GUITION_ESP32_4848S040', {
     key: 'guition_esp32_4848s040',
@@ -65,6 +65,10 @@ const releaseTargets = new Map([
   }],
   ['DEVICE_GOLDEN_SECURITY_GS_T3E_V2', {
     key: 'golden_security_gs_t3e_v2',
+    siliconVariant: 'default',
+  }],
+  ['DEVICE_PANLEE_ZX3D95CE01S', {
+    key: 'panlee_zx3d95ce01s',
     siliconVariant: 'default',
   }],
 ]);

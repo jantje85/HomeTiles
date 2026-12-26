@@ -5,6 +5,7 @@
 #include "src/tiles/config/grid_layout.h"
 #include "src/core/config/config_manager.h"
 #include "src/core/i18n/i18n.h"
+#include "src/network/network_manager.h"
 #include "src/ui/screensaver/screensaver_config.h"
 #include "src/types/clock/clock_format.h"
 
@@ -145,8 +146,48 @@ void appendAdminScripts(String& html) {
   appendJsEntry("loadFailed", tr.admin_io_load_failed);
   appendJsEntry("saveFailed", tr.save_failed);
   appendJsEntry("loading", tr.loading);
+  // Settings > Notifications (settings/notifications.js).
+  appendJsEntry("notifyNone", tr.status_empty);
+  appendJsEntry("notifyAgeNow", tr.message_age_now);
+  appendJsEntry("notifyAgeMinutes", tr.message_age_minutes);
+  appendJsEntry("notifyAgeHours", tr.message_age_hours);
+  appendJsEntry("notifyAgeDays", tr.message_age_days);
+  appendJsEntry("notifySeconds", tr.notify_seconds);
+  appendJsEntry("notifyRuleSound", tr.notify_rule_sound);
+  appendJsEntry("notifyRuleMessage", tr.notify_rule_group_message);
+  appendJsEntry("notifySoundTitle", tr.notify_sound_title);
+  appendJsEntry("notifyRuleOpens", tr.notify_rule_opens);
+  appendJsEntry("notifyRuleNoMessage", tr.notify_rule_no_message);
+  appendJsEntry("notifyRuleEdit", tr.notify_rule_edit);
+  appendJsEntry("notifyRemove", tr.notify_remove);
+  appendJsEntry("audioThisPanel", tr.audio_this_panel);
+  appendJsEntry("audioOwnSpeaker", tr.audio_own_speaker);
+  appendJsEntry("audioPanelShort", tr.audio_panel_short);
+  appendJsEntry("audioNone", tr.audio_none);
+  appendJsEntry("audioListen", tr.notify_listen);
+  appendJsEntry("audioVolume", tr.notify_volume);
+  appendJsEntry("audioRoleNotify", tr.audio_role_notify);
+  appendJsEntry("audioRoleWake", tr.audio_role_wake);
+  appendJsEntry("audioRoleAssist", tr.audio_role_assist);
+  appendJsEntry("audioRoleDuck", tr.audio_role_duck);
+  appendJsEntry("notifySourcePanel", tr.notify_source_panel);
+  appendJsEntry("notifySourceRule", tr.notify_source_rule);
   appendJsEntry("ioSwitch", tr.tile_type_switch);
-  appendJsEntry("ioTemperature", tr.admin_io_temperature);
+  appendJsEntry("ioSensor", tr.tile_type_sensor);
+  appendJsEntry("ioLedStrip", tr.admin_io_led_strip);
+  appendJsEntry("ioPowerSupply", tr.admin_io_power_supply);
+  appendJsEntry("ioLeds", tr.admin_io_leds);
+  appendJsEntry("ioType", tr.admin_type);
+  appendJsEntry("ioButton", tr.admin_io_button);
+  appendJsEntry("ioEncoder", tr.admin_io_encoder);
+  appendJsEntry("ioConnectsTo", tr.admin_io_connects_to);
+  appendJsEntry("ioGround", tr.admin_io_ground);
+  appendJsEntry("ioSupply", tr.admin_io_supply);
+  appendJsEntry("ioNone", tr.clock_weekday_none);
+  appendJsEntry("ioDirection", tr.admin_io_direction);
+  appendJsEntry("ioDirectionNormal", tr.admin_io_direction_normal);
+  appendJsEntry("ioDirectionReversed", tr.admin_io_direction_reversed);
+  appendJsEntry("ioPulsesPerClick", tr.admin_io_pulses_per_click);
   appendJsEntry("ioName", tr.admin_io_name);
   appendJsEntry("ioGpio", tr.admin_io_gpio);
   appendJsEntry("ioNoFreeGpio", tr.admin_io_no_free_gpio);
@@ -159,10 +200,6 @@ void appendAdminScripts(String& html) {
   appendJsEntry("ioOff", tr.light_off);
   appendJsEntry("ioOn", tr.light_on);
   appendJsEntry("ioPrecision", tr.admin_io_precision);
-  appendJsEntry("ioDecimalsZero", tr.admin_io_decimals_zero);
-  appendJsEntry("ioDecimalOne", tr.admin_io_decimal_one);
-  appendJsEntry("ioDecimalsTwo", tr.admin_io_decimals_two);
-  appendJsEntry("ioDecimalsThree", tr.admin_io_decimals_three);
   appendJsEntry("ioRemoveAssignment", tr.admin_io_remove_assignment);
   appendJsEntry("ioRemoveConfirm", tr.admin_io_remove_confirm_fmt);
   appendJsEntry("ioEmpty", tr.admin_io_empty);
@@ -255,6 +292,16 @@ void appendAdminScripts(String& html) {
           String(static_cast<unsigned>(TILES_PER_GRID)) + ";\n";
   html += "  const ADMIN_WEB_SESSION_TOKEN = " +
           String(adminWebSessionToken()) + ";\n";
+  // What names this panel in an export's file name (tiles/import-export.js).
+  {
+    char device_id[24];
+    buildDeviceId(device_id, sizeof(device_id));
+    html += "  const PANEL_MODEL = ";
+    appendJsStringLiteral(html, Device::displayName());
+    html += ";\n  const PANEL_ID = ";
+    appendJsStringLiteral(html, device_id);
+    html += ";\n";
+  }
   html += "  const MEDIA_TILE_TYPE = " +
           String(static_cast<unsigned>(TILE_MEDIA)) + ";\n";
   html += "  const MEDIA_TILE_MIN_SPAN = " +

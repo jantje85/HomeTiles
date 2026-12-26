@@ -1,5 +1,6 @@
 #include "src/types/value/value_control.h"
 #include "src/ui/navigation/view_navigation.h"
+#include "src/ui/navigation/page_slide.h"
 #include "src/ui/tabs/tiles/tab_tiles_unified.h"
 #include "src/core/display/display_manager.h"
 #include "src/core/power/power_manager.h"
@@ -21,6 +22,7 @@
 #include "src/types/cover/renderer.h"
 #include "src/types/media/state_icon.h"
 #include "src/types/binary_sensor/renderer.h"
+#include "src/types/sensor/renderer.h"
 #include "src/types/energy/energy_data.h"
 #include "src/types/power_flow/flow_updates.h"
 #include "src/types/power_flow/renderer.h"
@@ -28,8 +30,10 @@
 #include "src/types/media/artwork_payload.h"
 #include "src/web/server/web_admin.h"
 #include "src/tiles/icons/mdi_icons.h"
+#include "src/tiles/icons/mdi_icon_cache.h"
 #include "src/tiles/runtime/tile_icon_source.h"
 #include "src/tiles/runtime/tile_rule_icon.h"
+#include "src/ui/tabs/settings/tab_settings.h"
 #include "src/ui/tabs/tiles/home_bar.h"
 #include "src/ui/tabs/tiles/page_preview.h"
 #include <misc/cache/instance/lv_image_cache.h>
@@ -60,15 +64,20 @@ static bool g_tiles_icon_refresh_requested = false;
 static uint32_t g_tiles_icon_generation = 1;
 
 static constexpr uint16_t kInvalidFolderId = 0xFFFF;
-// ESP32-P4 devices keep the visible folder plus up to five direct navigation
-// targets. Non-P4 devices retain the previous root + three recent working set.
+// ESP32-P4 devices keep the visible folder, its up to five direct navigation
+// targets and the up to four further targets of the folder gone to next: two
+// neighbouring working sets. With room for one set only, every step between
+// Home and its pages threw two grids out and built them again while the
+// panel rested (V2 b684: eight folders wanted on six slots, 13-15 ms per
+// eviction and 52-186 ms per build with the loop standing). Non-P4 devices
+// retain the previous root + three recent working set.
 // FolderCacheEntry storage itself lives in PSRAM; slots beyond the guaranteed
 // first three are admitted only while the measured post-build reserves below
 // remain healthy.
 static constexpr size_t kMinResidentFolderUiCaches = 3;
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
-static constexpr size_t kMaxResidentFolderUiCaches = 6;
 static constexpr size_t kMaxNavigationPreloadTargets = 5;
+static constexpr size_t kMaxResidentFolderUiCaches = 2 * kMaxNavigationPreloadTargets;
 static constexpr uint32_t kNavigationPreloadIdleMs = 750;
 static constexpr uint32_t kNavigationPreloadInitialDelayMs = 3000;
 static constexpr uint32_t kNavigationPreloadStepGapMs = 250;
@@ -82,11 +91,16 @@ static constexpr uint32_t kFolderCacheMinDmaAfterBuild = 48UL * 1024UL;
 static constexpr uint32_t kFolderCacheMinLargestDmaBlock = 24UL * 1024UL;
 static constexpr uint32_t kFolderCacheInitialEstimatedCost = 8UL * 1024UL;
 #else
-static constexpr size_t kMaxResidentFolderUiCaches = 4;
+// Eight since b709 (S3 b708 log: six pages on four slots, turning through
+// them built three anew at 286-365 ms each, with 87 KB internal RAM free and
+// a grid costing none of it). The reserves below still decide every slot
+// beyond the first three, and the pressure check gives hidden grids back.
+static constexpr size_t kMaxResidentFolderUiCaches = 8;
 // The S3 warms the same navigation targets as the P4 (Back first, then the
-// visible Folder tiles), but a hidden grid build blocks its loop for
-// 200-450 ms. Wait for a longer idle pause, let the network finish its start
-// before the first build and leave more room between builds.
+// visible Folder tiles), but a hidden grid costs its loop 200-450 ms, in steps
+// since 2026-12-23 (advance_page_build). Wait for a longer idle pause, let the
+// network finish its start before the first build and leave more room between
+// builds.
 static constexpr size_t kMaxNavigationPreloadTargets = 3;
 static constexpr uint32_t kNavigationPreloadIdleMs = 1500;
 static constexpr uint32_t kNavigationPreloadInitialDelayMs = 8000;
@@ -107,8 +121,9 @@ static constexpr uint32_t kFolderCacheGrowMinLargestInternalBytes = 16UL * 1024U
 // and Wi-Fi/Web Admin got slow (user log 2026-10-07).
 static constexpr uint32_t kFolderCachePreloadMinInternalAfterBuild = 40UL * 1024UL;
 static constexpr uint32_t kFolderCachePreloadMinLargestInternalAfterBuild = 16UL * 1024UL;
-// The background fills at most three grids; a fourth only comes from a tap.
-static constexpr size_t kMaxPreloadResidentGrids = 3;
+// The background fills at most six grids (three until b708, when a grid's
+// memory was still counted in internal RAM); further ones come from a tap.
+static constexpr size_t kMaxPreloadResidentGrids = 6;
 // Below this the S3 releases one hidden grid (checked every 2 s).
 static constexpr uint32_t kFolderCachePressureInternalBytes = 32UL * 1024UL;
 static constexpr uint32_t kFolderCachePressureLargestBytes = 12UL * 1024UL;
@@ -125,6 +140,7 @@ struct FolderCacheEntry {
   TileGridConfig grid_config{};
   TileWidgetCache widgets{};
   uint32_t last_used_ms = 0;
+  uint32_t days_ms = 0;  // its graphs took the days that came until then
   uint32_t icon_generation = 0;
 };
 
@@ -146,7 +162,14 @@ static size_t g_folder_only_invalidation_count = 0;
 static TileWidgetCache* g_cache_build_saved_widgets = nullptr;
 static bool g_folder_switch_pending = false;
 static uint16_t g_pending_folder_id = kInvalidFolderId;
-static uint16_t g_navigation_preload_targets[kMaxNavigationPreloadTargets] = {};
+// After the direct targets the plan takes the folders behind them while the
+// panel rests and a slot is free (V2 log 2026-12-09: a folder on the page
+// beside Home was built at its tap, with its pictures; Home's plan held the
+// pages only).
+static constexpr size_t kMaxNavigationFurtherTargets = 4;
+static constexpr size_t kNavigationPlanSlots = kMaxNavigationPreloadTargets + kMaxNavigationFurtherTargets;
+static uint16_t g_navigation_preload_targets[kNavigationPlanSlots] = {};
+static bool g_navigation_further_closed = false;
 static size_t g_navigation_preload_target_count = 0;
 static size_t g_navigation_preload_cursor = 0;
 static uint32_t g_navigation_preload_not_before_ms = 0;
@@ -257,6 +280,7 @@ static void switch_steps_begin() {
 }
 
 static void switch_step(const char* name) {
+  page_slide::poll();
   const uint32_t now = micros();
   if (g_switch_steps_used < sizeof(g_switch_steps)) {
     const int used = snprintf(g_switch_steps + g_switch_steps_used, sizeof(g_switch_steps) - g_switch_steps_used,
@@ -272,9 +296,10 @@ static void switch_steps_log(uint16_t folder_id) {
 }
 
 static void clear_navigation_preload_plan() {
-  for (size_t i = 0; i < kMaxNavigationPreloadTargets; ++i) {
+  for (size_t i = 0; i < kNavigationPlanSlots; ++i) {
     g_navigation_preload_targets[i] = kInvalidFolderId;
   }
+  g_navigation_further_closed = false;
   g_navigation_preload_target_count = 0;
   g_navigation_preload_cursor = 0;
   g_navigation_preload_not_before_ms = 0;
@@ -323,7 +348,7 @@ static size_t navigation_preload_priority(uint16_t folder_id) {
   for (size_t i = 0; i < g_navigation_preload_target_count; ++i) {
     if (g_navigation_preload_targets[i] == folder_id) return i;
   }
-  return kMaxNavigationPreloadTargets;
+  return kNavigationPlanSlots;
 }
 
 static bool navigation_folder_is_parent(uint16_t folder_id) {
@@ -349,13 +374,15 @@ static void schedule_navigation_preload(
   }
 
   // Back is always the most useful warm target and is admitted before normal
-  // folder buttons even if it appears later in the grid layout.
-  for (uint8_t i = 0; i < TILES_PER_GRID; ++i) {
+  // folder buttons even if it appears later in the grid layout. In a folder
+  // with a head the way back is in the head and the swipe to the right, which
+  // moves only a prepared page (page_slide.h).
+  bool goes_back = grid_layout::head_bar() && page < 0 && source_folder_id != TileConfig::rootFolderId();
+  for (uint8_t i = 0; i < TILES_PER_GRID && !goes_back; ++i) {
     if (config.tiles[i].type != TILE_BACK) continue;
-    navigation_preload_add_target(
-        source_folder_id, tileConfig.getFolderParent(source_folder_id), true);
-    break;
+    goes_back = true;
   }
+  if (goes_back) navigation_preload_add_target(source_folder_id, tileConfig.getFolderParent(source_folder_id), true);
 
   struct NavigationCandidate {
     uint16_t folder_id = kInvalidFolderId;
@@ -702,6 +729,7 @@ static lv_obj_t* find_mdi_label_child(lv_obj_t* parent) {
 
 static lv_obj_t* create_tiles_grid(lv_obj_t* parent);
 static void apply_cached_states(GridType grid_type, const TileGridConfig& config, bool include_media = true);
+static inline void enqueue_cached_tile_state(GridType grid_type, const Tile& tile, uint8_t index, bool include_media);
 
 /* === Deferred image preview loading === */
 static lv_timer_t* g_preview_timer = nullptr;
@@ -995,17 +1023,35 @@ static FolderCacheMemorySnapshot folder_cache_memory_snapshot() {
   return snapshot;
 }
 
+// The reserves a grid build draws on. The largest DMA block is not among
+// them on the P4: neither a build nor an eviction moves it (V2 b843: 23 KB
+// against the 24 KB limit from the start, six grids evicted down to three
+// with "largest=30->30", and 16 preloaded pages built and discarded, the
+// loop held 110-250 ms each). It is charged to a build only when the build
+// itself shrank it, see folder_cache_build_shrank_largest_block().
 static bool folder_cache_post_build_reserve_ok(
     const FolderCacheMemorySnapshot& snapshot) {
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
   return snapshot.internal_free >= kFolderCacheMinInternalAfterBuild &&
          snapshot.dma_free >= kFolderCacheMinDmaAfterBuild &&
-         snapshot.dma_largest >= kFolderCacheMinLargestDmaBlock &&
          snapshot.psram_free >= kFolderPreloadMinPsramBytes;
 #else
   return snapshot.internal_free >= kFolderCachePreloadMinInternalAfterBuild &&
          snapshot.internal_largest >=
              kFolderCachePreloadMinLargestInternalAfterBuild;
+#endif
+}
+
+static bool folder_cache_build_shrank_largest_block(
+    const FolderCacheMemorySnapshot& before,
+    const FolderCacheMemorySnapshot& after) {
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+  return after.dma_largest < kFolderCacheMinLargestDmaBlock &&
+         after.dma_largest < before.dma_largest;
+#else
+  (void)before;
+  (void)after;
+  return false;
 #endif
 }
 
@@ -1035,7 +1081,6 @@ static bool folder_cache_has_growth_headroom() {
                  g_folder_cache_observed_internal_cost &&
          snapshot.dma_free >=
              kFolderCacheMinDmaAfterBuild + g_folder_cache_observed_dma_cost &&
-         snapshot.dma_largest >= kFolderCacheMinLargestDmaBlock &&
          snapshot.psram_free >= kFolderPreloadMinPsramBytes;
 #else
   const uint32_t internal_free =
@@ -1089,12 +1134,12 @@ static FolderCacheEntry* find_folder_cache_eviction_candidate(
   const uint32_t now = millis();
   const size_t requested_priority =
       navigation_preload_priority(requested_folder_id);
-#if !defined(CONFIG_IDF_TARGET_ESP32P4)
-  // With four slots Home leaves the cache only when nothing else can, and a
-  // background preload never displaces it.
+  // Home leaves the cache only when nothing else can, and a background
+  // preload never displaces it. On every chip: the P4 had no such rule, and
+  // with its cache held at three grids a tap on a folder threw Home out, so
+  // the swipe back built it anew (V2 log 2026-12-09: folder-switch 587 ms).
   static constexpr uint16_t kRootFolderId = 0;
   FolderCacheEntry* root_fallback = nullptr;
-#endif
 
   for (size_t i = 0; i < g_folder_cache_slot_count; ++i) {
     FolderCacheEntry& entry = g_folder_cache[i];
@@ -1106,12 +1151,10 @@ static FolderCacheEntry* find_folder_cache_eviction_candidate(
     // preload and every normal child navigation. The active grid is excluded
     // above and becomes the new parent after entering a child.
     if (navigation_folder_is_parent(entry.folder_id)) continue;
-#if !defined(CONFIG_IDF_TARGET_ESP32P4)
     if (entry.folder_id == kRootFolderId) {
       root_fallback = &entry;
       continue;
     }
-#endif
 
     const uint32_t age = now - entry.last_used_ms;
     const size_t priority = navigation_preload_priority(entry.folder_id);
@@ -1143,9 +1186,7 @@ static FolderCacheEntry* find_folder_cache_eviction_candidate(
     best_priority = priority;
     best_age = age;
   }
-#if !defined(CONFIG_IDF_TARGET_ESP32P4)
   if (!best && !for_preload) return root_fallback;
-#endif
   return best;
 }
 
@@ -1234,73 +1275,292 @@ static void restore_active_cache(FolderCacheEntry& entry) {
   }
 }
 
-static void build_folder_cache_entry(FolderCacheEntry& entry, GridType grid_type) {
-  const uint8_t idx = static_cast<uint8_t>(grid_type);
-  if (!g_tiles_roots[idx]) return;
-  if (!ensure_cache_build_snapshot()) return;
+// A hidden page is built in steps: the loop, and with it touch and drawing,
+// runs between them. In one piece the build held the panel for 52-186 ms on
+// the V2 and 200-450 ms on the S3, page after page while it rests, and a tap
+// had to wait for it.
+struct PageBuild {
+  uint16_t folder_id = kInvalidFolderId;  // the page under way
+  uint8_t next = 0;                       // its next tile; TILES_PER_GRID: the rest
+  uint32_t icon_generation = 0;           // when it began
+  uint16_t steps = 0;
+  uint32_t longest_us = 0;
+  uint32_t us[7] = {};  // prepare, load, grid, tiles and their states, bar, layout, swaps
+};
+static PageBuild g_page_build;
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+static constexpr uint32_t kPageBuildStepUs = 8000;
+#else
+static constexpr uint32_t kPageBuildStepUs = 12000;
+#endif
 
-  // Apply pending live light and Binary Sensor states to the active widget set
-  // before the TAB0 pointers are swapped to a hidden folder. Otherwise the
-  // full-grid layout generation change below would discard those updates.
-  process_switch_update_queue();
-  process_binary_sensor_update_queue();
-  clear_cache_entry(entry);
-
-  if (!entry.grid_loaded || entry.dirty) {
-    if (entry.folder_id == tileConfig.getActiveFolderId()) {
-      entry.grid_config = tileConfig.getActiveGrid();
-    } else if (!tileConfig.loadFolderGrid(entry.folder_id, entry.grid_config)) {
-      Serial.printf("[Tiles] ERROR: Grid configuration for folder=%u not loaded\n",
-                    static_cast<unsigned>(entry.folder_id));
-      return;
-    }
-    entry.grid_loaded = true;
-  }
-  TileGridConfig& config = entry.grid_config;
-
-  *g_cache_build_saved_widgets = {};
-  tile_renderer_snapshot_tab0(g_cache_build_saved_widgets);
-
-  entry.grid = create_tiles_grid(g_tiles_roots[idx]);
-  if (!entry.grid) {
-    tile_renderer_restore_tab0(g_cache_build_saved_widgets);
-    return;
-  }
-  lv_obj_add_flag(entry.grid, LV_OBJ_FLAG_HIDDEN);
-
-  // The hidden folder's widgets sit in the TAB0 arrays now, so its state
-  // updates must resolve their tiles from this grid. Before, a preloaded
-  // folder took the icon colors of the visible folder's tile at the same
-  // index, and Binary sensors kept that color after the switch because the
-  // unchanged payload is skipped there.
-  tile_renderer_set_build_grid(&config);
-  render_tile_grid(entry.grid, config, grid_type, g_tiles_scene_cbs[idx], entry.tile_objs);
-  home_bar::build(entry.grid, entry.folder_id);
-
-  // Warm hidden folder caches with lightweight states only. Media payloads can
-  // include cover data and are applied when the folder becomes visible.
-  apply_cached_states(grid_type, config, false);
+// Updates waiting for the shown page go to its widgets before the TAB0 tables
+// hold a hidden page's: they are keyed by the tile's place only, and restoring
+// the tables starts a new layout generation, which drops what is left.
+static void process_waiting_tile_updates() {
   process_sensor_update_queue();
   process_switch_update_queue();
   process_climate_update_queue();
   process_cover_update_queue();
   process_binary_sensor_update_queue();
   process_weather_update_queue();
+}
+
+// Builds `entry` for `budget_us`, at least one tile. True when there is nothing
+// left to do: the page is complete (entry.loaded) or it could not be built. A
+// page that was changed meanwhile begins anew.
+static bool advance_page_build(FolderCacheEntry& entry, GridType grid_type, uint32_t budget_us) {
+  const uint8_t idx = static_cast<uint8_t>(grid_type);
+  if (!g_tiles_roots[idx]) return true;
+  const uint32_t t_start = micros();
+  if (!ensure_cache_build_snapshot()) return true;
+  PageBuild& build = g_page_build;
+  const bool go_on = build.folder_id == entry.folder_id && entry.grid && entry.grid_loaded && !entry.loaded &&
+                     !entry.dirty;
+  uint32_t t = t_start;
+  const auto took = [&t, &build](int part) {
+    const uint32_t now = micros();
+    build.us[part] += now - t;
+    t = now;
+  };
+
+  process_waiting_tile_updates();
+  if (!go_on) {
+    build = PageBuild();
+    build.icon_generation = g_tiles_icon_generation;
+    clear_cache_entry(entry);
+    took(0);
+    if (!entry.grid_loaded || entry.dirty) {
+      if (entry.folder_id == tileConfig.getActiveFolderId()) {
+        entry.grid_config = tileConfig.getActiveGrid();
+      } else if (!tileConfig.loadFolderGrid(entry.folder_id, entry.grid_config)) {
+        Serial.printf("[Tiles] ERROR: Grid configuration for folder=%u not loaded\n",
+                      static_cast<unsigned>(entry.folder_id));
+        return true;
+      }
+      entry.grid_loaded = true;
+    }
+    took(1);
+  }
+  const TileGridConfig& config = entry.grid_config;
+
+  tile_renderer_snapshot_tab0(g_cache_build_saved_widgets);
+  // The hidden folder's widgets sit in the TAB0 arrays now, so its state
+  // updates must resolve their tiles from this grid. Before, a preloaded
+  // folder took the icon colors of the visible folder's tile at the same
+  // index, and Binary sensors kept that color after the switch because the
+  // unchanged payload is skipped there.
+  if (go_on) {
+    tile_renderer_restore_tab0(&entry.widgets);
+    tile_renderer_set_build_grid(&config);
+    took(6);
+  } else {
+    took(6);
+    entry.grid = create_tiles_grid(g_tiles_roots[idx]);
+    if (!entry.grid) {
+      tile_renderer_restore_tab0(g_cache_build_saved_widgets);
+      return true;
+    }
+    lv_obj_add_flag(entry.grid, LV_OBJ_FLAG_HIDDEN);
+    tile_renderer_set_build_grid(&config);
+    render_tile_grid_begin(entry.grid, config, grid_type, entry.tile_objs);
+    entry.dirty = false;
+    build.folder_id = entry.folder_id;
+    took(2);
+  }
+
+  // Nothing of a hidden grid can be marked for drawing, but LVGL asks up the
+  // tree for each of the 7,500 style changes of a page (callgrind on the Linux
+  // build, 2026-12-23). What the shown page still has to lay out goes first:
+  // the tiles below may lay out the screen, and a shown object that moves then
+  // must be marked.
+  lv_display_t* display = lv_obj_get_display(entry.grid);
+  lv_obj_update_layout(g_tiles_roots[idx]);
+  bool tile_built = false;
+  while (build.next < TILES_PER_GRID) {
+    if (display) lv_display_enable_invalidation(display, false);
+    const bool shown = render_grid_tile(entry.grid, config, build.next, grid_type, g_tiles_scene_cbs[idx], entry.tile_objs);
+    if (display) lv_display_enable_invalidation(display, true);
+    if (shown) {
+      // Warm hidden folder caches with lightweight states only. Media payloads
+      // can include cover data and are applied when the folder becomes visible.
+      enqueue_cached_tile_state(grid_type, config.tiles[build.next], build.next, false);
+      process_waiting_tile_updates();
+      tile_built = true;
+    }
+    ++build.next;
+    if (shown && micros() - t_start >= budget_us) break;
+  }
+  took(3);
+  // The bar and the layout come in this step, too, if there is time, and in the
+  // next one in any case.
+  const bool done = build.next >= TILES_PER_GRID && (!tile_built || micros() - t_start < budget_us);
+  if (done) {
+    if (display) lv_display_enable_invalidation(display, false);
+    home_bar::build(entry.grid, entry.folder_id);
+    if (display) lv_display_enable_invalidation(display, true);
+    took(4);
+  }
   tile_renderer_set_build_grid(nullptr);
-  lv_obj_update_layout(entry.grid);
-
+  if (done) {
+    lv_obj_update_layout(entry.grid);
+    took(5);
+  }
   tile_renderer_snapshot_tab0(&entry.widgets);
-  entry.widgets_valid = true;
   tile_renderer_restore_tab0(g_cache_build_saved_widgets);
+  took(6);
+  ++build.steps;
+  build.longest_us = std::max<uint32_t>(build.longest_us, micros() - t_start);
+  if (!done) return false;
 
+  entry.widgets_valid = true;
   entry.loaded = true;
-  entry.dirty = false;
-  entry.icon_generation = g_tiles_icon_generation;
+  entry.icon_generation = build.icon_generation;
   entry.last_used_ms = millis();
+  uint32_t total_us = 0;
+  for (const uint32_t part : build.us) total_us += part;
+  Serial.printf("[Tiles] cache build folder=%u us: prepare=%u load=%u grid=%u tiles=%u bar=%u layout=%u swaps=%u "
+                "total=%u steps=%u longest=%u\n",
+                static_cast<unsigned>(entry.folder_id), static_cast<unsigned>(build.us[0]),
+                static_cast<unsigned>(build.us[1]), static_cast<unsigned>(build.us[2]),
+                static_cast<unsigned>(build.us[3]), static_cast<unsigned>(build.us[4]),
+                static_cast<unsigned>(build.us[5]), static_cast<unsigned>(build.us[6]),
+                static_cast<unsigned>(total_us), static_cast<unsigned>(build.steps),
+                static_cast<unsigned>(build.longest_us));
+  build.folder_id = kInvalidFolderId;
+  return true;
+}
+
+// The whole page now, or what is left of one under way: somebody waits for it.
+static void build_folder_cache_entry(FolderCacheEntry& entry, GridType grid_type) {
+  while (!advance_page_build(entry, grid_type, UINT32_MAX)) {
+  }
+}
+
+// The next page beside the prepared ones (head bar layout): pages are reached
+// by swiping, not through a Folder tile, so the folders behind the targets
+// never found them (S3 b729/b730 logs: pages 20 and 23 were built at their
+// first showing, 256 and 162 ms of waiting). Nearest to the shown page first.
+// Icons outside the built-in set are read from the icon file at their first
+// draw (S3 b731 log: four icons of a prepared page cost 7-8 ms each in its
+// first frame). A grid built ahead reads them ahead too.
+static uint32_t warm_icon_glyphs(lv_obj_t* obj) {
+  uint32_t read = 0;
+  if (lv_obj_check_type(obj, &lv_label_class)) {
+    read += mdi_icon_cache::warm_text(lv_obj_get_style_text_font(obj, LV_PART_MAIN), lv_label_get_text(obj));
+  }
+  const uint32_t children = lv_obj_get_child_count(obj);
+  for (uint32_t i = 0; i < children; ++i) read += warm_icon_glyphs(lv_obj_get_child(obj, static_cast<int32_t>(i)));
+  return read;
+}
+
+static uint16_t further_page_candidate(uint16_t source) {
+  const int page = grid_layout::head_bar() ? tile_layouts::page_number(source) : -1;
+  if (page < 0) return kInvalidFolderId;
+  uint16_t pages[tile_layouts::kMaxPages];
+  const int count = static_cast<int>(tile_layouts::pages(pages));
+  for (int distance = 1; distance <= count; ++distance) {
+    for (const int neighbour : {page + distance, page - distance}) {
+      if (neighbour < 0 || neighbour > count) continue;
+      const uint16_t folder_id = neighbour == 0 ? TileConfig::rootFolderId() : pages[neighbour - 1];
+      if (folder_id == kInvalidFolderId || folder_id == source || !tileConfig.folderExists(folder_id) ||
+          navigation_preload_priority(folder_id) < g_navigation_preload_target_count) {
+        continue;
+      }
+      const FolderCacheEntry* have = find_folder_cache(folder_id);
+      if (have && have->grid && have->loaded && have->widgets_valid && !have->dirty) continue;
+      return folder_id;
+    }
+  }
+  return kInvalidFolderId;
+}
+
+// The next folder worth preparing while the panel rests: a page beside the
+// prepared ones, then a folder behind a prepared target (a Folder tile of its
+// grid that is not prepared yet). Only into a free slot; nothing is given up
+// for it.
+static bool add_further_navigation_target() {
+  if (g_navigation_preload_target_count >= kNavigationPlanSlots) return false;
+  if (resident_folder_cache_count() >= g_folder_cache_slot_count) return false;
+#if !defined(CONFIG_IDF_TARGET_ESP32P4)
+  if (resident_folder_cache_count() >= kMaxPreloadResidentGrids) return false;
+#endif
+  const uint16_t source = g_active_cache ? g_active_cache->folder_id : kInvalidFolderId;
+  const uint16_t further_page = further_page_candidate(source);
+  if (further_page != kInvalidFolderId) {
+    if (folder_cache_requires_eviction_before_build()) return false;
+    g_navigation_preload_targets[g_navigation_preload_target_count++] = further_page;
+    Serial.printf("[Tiles] nav-preload further page folder=%u\n", static_cast<unsigned>(further_page));
+    return true;
+  }
+  for (size_t i = 0; i < g_navigation_preload_target_count; ++i) {
+    const FolderCacheEntry* from = find_folder_cache(g_navigation_preload_targets[i]);
+    if (!from || !from->grid || !from->grid_loaded || from->dirty) continue;
+    for (uint8_t t = 0; t < TILES_PER_GRID; ++t) {
+      const Tile& tile = from->grid_config.tiles[t];
+      if (tile.type != TILE_FOLDER) continue;
+      const uint16_t folder_id = navigation_folder_id_from_tile(tile);
+      if (folder_id == kInvalidFolderId || folder_id == source || !tileConfig.folderExists(folder_id) ||
+          navigation_preload_priority(folder_id) < g_navigation_preload_target_count) {
+        continue;
+      }
+      const FolderCacheEntry* have = find_folder_cache(folder_id);
+      if (have && have->grid && have->loaded && have->widgets_valid && !have->dirty) continue;
+      if (folder_cache_requires_eviction_before_build()) return false;
+      g_navigation_preload_targets[g_navigation_preload_target_count++] = folder_id;
+      Serial.printf("[Tiles] nav-preload further folder=%u behind folder=%u\n", static_cast<unsigned>(folder_id),
+                    static_cast<unsigned>(from->folder_id));
+      return true;
+    }
+  }
+  return false;
+}
+
+// How long the page's graphs have not looked for a newer day: since the page
+// was left or prepared, or since they were filled ahead. A day that came in
+// that very millisecond counts as newer.
+static uint32_t graphs_waited_ms(const FolderCacheEntry& entry, uint32_t now) {
+  const uint32_t left_ms = entry.last_used_ms - 1;
+  return now - (static_cast<int32_t>(entry.days_ms - left_ms) > 0 ? entry.days_ms : left_ms);
+}
+
+static void fill_hidden_graphs() {
+  for (size_t i = 0; g_folder_cache && i < g_folder_cache_slot_count; ++i) {
+    FolderCacheEntry& entry = g_folder_cache[i];
+    if (&entry == g_active_cache || !entry.grid || !entry.loaded || !entry.widgets_valid || entry.dirty) continue;
+    const uint32_t now = millis();
+    tile_graph_fill_hidden(entry.grid_config, entry.widgets.sensors, graphs_waited_ms(entry, now));
+    entry.days_ms = now - 1;  // one that comes in this millisecond is taken next time
+  }
+}
+
+// The prepared pages' graphs and Settings are kept ready to show, once every
+// page is prepared, under the same conditions and a part at a time. Looked
+// after now and then only, they rarely change while they are not shown.
+static void prepare_the_rest_while_resting() {
+  constexpr uint32_t kLookMs = 2000;
+  static uint32_t not_before_ms = 0;
+  const uint32_t now = millis();
+  if (static_cast<int32_t>(now - not_before_ms) < 0 || !g_navigation_further_closed ||
+      g_navigation_preload_cursor < g_navigation_preload_target_count || g_folder_switch_pending ||
+      powerManager.isInSleep() || is_image_screensaver_visible() ||
+      now - displayManager.getLastActivityTime() < kNavigationPreloadIdleMs ||
+      mqttInboundBusy(kNavigationPreloadQuietMs)) {
+    return;
+  }
+  fill_hidden_graphs();
+  const bool graph = sensor_graph_prepare_hidden();
+  const bool settings = !graph && settings_prepare_ahead();
+  not_before_ms = millis() + (graph ? 20 : settings ? kNavigationPreloadStepGapMs : kLookMs);
+  if (graph || settings) {
+    Serial.printf("[Tiles] %s ready ahead in %lu ms\n", graph ? "A graph's pictures" : "A part of Settings",
+                  static_cast<unsigned long>(millis() - now));
+  }
 }
 
 static void process_navigation_preload() {
-  if (g_navigation_preload_cursor >= g_navigation_preload_target_count ||
+  const bool plan_done = g_navigation_preload_cursor >= g_navigation_preload_target_count;
+  if ((plan_done && g_navigation_further_closed) ||
       g_folder_switch_pending || powerManager.isInSleep() ||
       is_image_screensaver_visible()) {
     return;
@@ -1313,9 +1573,13 @@ static void process_navigation_preload() {
   if (now - displayManager.getLastActivityTime() < kNavigationPreloadIdleMs) {
     return;
   }
-  // A hidden grid build blocks the loop (S3: 200-450 ms). During a burst of
+  // A hidden grid build takes the loop's time (S3: 200-450 ms). During a burst of
   // Bridge messages (start, snapshot) the inbound queue would overflow.
   if (mqttInboundBusy(kNavigationPreloadQuietMs)) {
+    return;
+  }
+  if (plan_done && !add_further_navigation_target()) {
+    g_navigation_further_closed = true;
     return;
   }
 
@@ -1323,8 +1587,15 @@ static void process_navigation_preload() {
     const uint16_t folder_id =
         g_navigation_preload_targets[g_navigation_preload_cursor];
     FolderCacheEntry* target = find_folder_cache(folder_id);
+    // A grid built before Home Assistant's first icons would fetch them at
+    // its first showing, 83-109 ms before anything is drawn (V2 log
+    // 2026-12-09, pages preloaded during the start). It is built again
+    // here, while nobody waits.
+    const bool before_first_icons =
+        target && g_tiles_first_icon_generation &&
+        target->icon_generation < g_tiles_first_icon_generation;
     if (target && target->grid && target->loaded && target->widgets_valid &&
-        target->grid_loaded && !target->dirty) {
+        target->grid_loaded && !target->dirty && !before_first_icons) {
       ++g_navigation_preload_cursor;
       continue;
     }
@@ -1367,31 +1638,45 @@ static void process_navigation_preload() {
       g_navigation_preload_cursor = g_navigation_preload_target_count;
       return;
     }
+#endif
     if (!target->grid &&
         !folder_cache_post_build_reserve_ok(folder_cache_memory_snapshot())) {
       // Building first and rolling back would block the loop for nothing.
       const FolderCacheMemorySnapshot low = folder_cache_memory_snapshot();
       Serial.printf(
-          "[Tiles] nav-preload paused for folder=%u: int=%lu KB largest=%lu KB\n",
+          "[Tiles] nav-preload paused for folder=%u: int=%lu KB largest=%lu KB dma=%lu KB\n",
           static_cast<unsigned>(folder_id),
           static_cast<unsigned long>(low.internal_free / 1024),
-          static_cast<unsigned long>(low.internal_largest / 1024));
+          static_cast<unsigned long>(low.internal_largest / 1024),
+          static_cast<unsigned long>(low.dma_free / 1024));
       g_navigation_preload_cursor = g_navigation_preload_target_count;
       return;
     }
-#endif
 
-    const FolderCacheMemorySnapshot memory_before =
-        folder_cache_memory_snapshot();
-    const uint32_t started_ms = millis();
-    build_folder_cache_entry(*target, GridType::TAB0);
+    // One step per loop pass; a touch in between pauses the build (the idle
+    // time above).
+    static FolderCacheMemorySnapshot memory_before;
+    static uint32_t started_ms = 0;
+    if (g_page_build.folder_id != folder_id || !target->grid) {
+      memory_before = folder_cache_memory_snapshot();
+      started_ms = millis();
+    }
+    if (!advance_page_build(*target, GridType::TAB0, kPageBuildStepUs)) return;
     const FolderCacheMemorySnapshot memory_after =
         folder_cache_memory_snapshot();
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
     observe_folder_cache_build_cost(memory_before, memory_after);
 #endif
     if (target->grid && target->loaded && target->widgets_valid) {
-      if (!folder_cache_post_build_reserve_ok(memory_after)) {
+      const uint32_t icons_started_ms = millis();
+      const uint32_t icons_read = warm_icon_glyphs(target->grid);
+      if (icons_read) {
+        Serial.printf("[Tiles] nav-preload icons folder=%u: %lu read from the icon file in %lu ms\n",
+                      static_cast<unsigned>(folder_id), static_cast<unsigned long>(icons_read),
+                      static_cast<unsigned long>(millis() - icons_started_ms));
+      }
+      if (!folder_cache_post_build_reserve_ok(memory_after) ||
+          folder_cache_build_shrank_largest_block(memory_before, memory_after)) {
         Serial.printf(
             "[Tiles] nav-preload rollback folder=%u: reserve below threshold | "
             "int=%lu KB dma=%lu KB largest_dma=%lu KB psram=%lu KB\n",
@@ -1469,6 +1754,9 @@ static lv_obj_t* create_tiles_grid(lv_obj_t* parent) {
   lv_obj_t* grid = lv_obj_create(parent);
   lv_obj_set_style_bg_color(grid, lv_color_hex(ui_theme::screen()), 0);
   lv_obj_set_style_bg_opa(grid, LV_OPA_COVER, 0);
+  // Square, so the grid answers LVGL's cover search for every band and the
+  // backgrounds under it are left out (UIManager::buildUI).
+  lv_obj_set_style_radius(grid, 0, 0);
   lv_obj_set_style_border_width(grid, 0, 0);
   lv_obj_set_style_pad_left(grid, GRID_PAD_LEFT, 0);
   lv_obj_set_style_pad_right(grid, GRID_PAD_RIGHT, 0);
@@ -2069,7 +2357,11 @@ void tiles_request_reload_all() {
 void tiles_request_icon_refresh() {
   ++g_tiles_icon_generation;
   if (g_tiles_icon_generation == 0) g_tiles_icon_generation = 1;
-  if (!g_tiles_first_icon_generation) g_tiles_first_icon_generation = g_tiles_icon_generation;
+  if (!g_tiles_first_icon_generation) {
+    g_tiles_first_icon_generation = g_tiles_icon_generation;
+    // The pages preloaded so far are looked at again (process_navigation_preload).
+    g_navigation_preload_cursor = 0;
+  }
   g_tiles_icon_refresh_requested = true;
   // The screensaver's tiles are no grid of their own here.
   image_screensaver_icons_changed();
@@ -2103,6 +2395,13 @@ void tiles_switch_to_folder(uint16_t folder_id) {
   stop_preview_timer();
   g_pending_folder_id = folder_id;
   g_folder_switch_pending = true;
+  // The new page is drawn right after this pass of LVGL. What that would still
+  // draw of the old one, such as the tile the finger came down on, is never
+  // seen and held every such page turn up by 20 to 43 ms (Guition S3 b22, b26).
+  if (tiles_folder_ready(folder_id)) {
+    lv_display_t* display = displayManager.getDisplay();
+    if (lv_timer_t* refresh = display ? lv_display_get_refr_timer(display) : nullptr) lv_timer_reset(refresh);
+  }
 }
 
 void tiles_cancel_folder_switch(uint16_t folder_id) {
@@ -2387,6 +2686,10 @@ static void prefill_page_picture() {
   static uint32_t last_ms = 0;
   if (!grid_layout::head_bar() || g_folder_switch_pending || page_preview::is_open()) return;
   if (lv_display_get_inactive_time(nullptr) < 3000 || millis() - last_ms < 1000) return;
+  // The navigation preload goes first: a page it is about to build is read
+  // live, so a picture from storage for it would be work done twice (b839:
+  // 297 + 327 + 492 ms right after the start).
+  if (g_navigation_preload_cursor < g_navigation_preload_target_count || !g_navigation_further_closed) return;
   uint16_t pages[tile_layouts::kMaxPages];
   const size_t count = tile_layouts::pages(pages);
   for (size_t i = 0; i <= count; ++i) {
@@ -2533,13 +2836,18 @@ void tiles_process_reload_requests() {
         // post-input fast path refreshes once after this function returns, so
         // never nest a full-screen refresh inside the cache transaction.
         lv_obj_invalidate(target->grid);
+        // Since the page was left (snapshot_active_cache) or prepared.
+        const uint32_t hidden_ms = target == previous ? 0 : graphs_waited_ms(*target, millis());
         target->last_used_ms = millis();
-        // Graph tiles whose day came while this page was hidden ask again.
+        // Graph tiles whose day came while this page was hidden take it
+        // before the page's first frame; one that has none asks again.
+        tile_graph_show_kept_days(hidden_ms);
         tile_graph_request_soon();
         schedule_preview_load(GridType::TAB0);
         schedule_navigation_preload(folder_id, tileConfig.getActiveGrid());
         switch_step("schedule");
         log_folder_switch_memory("folder-switch-cached", folder_id);
+        switch_step("log");
         uiManager.finishFolderSwitch(folder_id, true);
         switch_step("finish");
         switch_steps_log(folder_id);
@@ -2653,7 +2961,14 @@ void tiles_process_reload_requests() {
 #if !defined(CONFIG_IDF_TARGET_ESP32P4)
   release_folder_cache_under_pressure();
 #endif
+  // Sidecar files are read ahead one per pass while nobody touches the panel;
+  // the hidden builds below then find them cached.
+  if (!did_reload && !g_folder_switch_pending && lv_display_get_inactive_time(nullptr) >= 1000 &&
+      tileConfig.warmSidecarTextStep()) {
+    return;
+  }
   if (!did_reload) process_navigation_preload();
+  if (!did_reload) prepare_the_rest_while_resting();
   if (!did_reload) prefill_page_picture();
 }
 
@@ -2683,19 +2998,29 @@ size_t tiles_page_schematic(uint16_t folder_id, PageTileRect* out, size_t max) {
 }
 
 void tiles_process_pending_folder_switch() {
-  if (!g_folder_switch_pending) return;
+  page_slide::service();
+  if (!g_folder_switch_pending) {
+    // The switch ran in the loop's own reload pass: a tab that waited for it.
+    uiManager.showTilesAfterFolderSwitch();
+    return;
+  }
 
   // Touch callbacks run inside lv_timer_handler(). Commit only after that
   // handler has returned, before unrelated Web/MQTT work can delay navigation.
   tiles_process_reload_requests();
   if (g_folder_switch_pending) return;
+  // Asked for from another tab (Settings): the tiles' tab comes with its
+  // new page, never with the one it was left on.
+  uiManager.showTilesAfterFolderSwitch();
 
   // The cache transaction invalidates the new grid and the PIN completion
   // invalidates its overlay. Flush both together so the old folder is never
   // exposed between a correct PIN and the requested folder.
   if (lv_display_t* display = displayManager.getDisplay()) {
     yield();
+    page_slide::before_draw();
     lv_refr_now(display);
+    page_slide::drawn();
     yield();
   }
 }
@@ -3067,6 +3392,11 @@ uint16_t tiles_view_id_for_object(lv_obj_t* object) {
 }
 
 bool tiles_folder_switch_pending() { return g_folder_switch_pending; }
+
+bool tiles_folder_ready(uint16_t folder_id) {
+  const FolderCacheEntry* entry = find_folder_cache(folder_id);
+  return entry && entry->grid && entry->loaded && entry->widgets_valid && entry->grid_loaded && !entry->dirty;
+}
 
 bool tiles_open_view_popup(uint16_t view_id) {
   if (!view_id || !g_tiles_loaded[0] || g_folder_switch_pending ||

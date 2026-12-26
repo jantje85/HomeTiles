@@ -14,8 +14,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
 const read = file => fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
 
 const header = read('src/core/diagnostics/loop_stall.h');
-assert.match(header, /#if defined\(DEVICE_GUITION_ESP32_4848S040\) \|\| defined\(DEVICE_GOLDEN_SECURITY_GS_T3E_V2\)\n#define HOMETILES_LOOP_STALL_DIAGNOSTICS 1\n#else\n#define HOMETILES_LOOP_STALL_DIAGNOSTICS 0/,
-  'active only on the Guition S3 and the GS-T3E v2 built like it');
+assert.match(header, /#if defined\(DEVICE_GUITION_ESP32_4848S040\) \|\| defined\(DEVICE_GOLDEN_SECURITY_GS_T3E_V2\) \|\| \\\n    defined\(DEVICE_GOLDEN_SECURITY_GS_T3E_V24\) \|\| defined\(DEVICE_PANLEE_ZX3D95CE01S\)\n#define HOMETILES_LOOP_STALL_DIAGNOSTICS 1\n#else\n#define HOMETILES_LOOP_STALL_DIAGNOSTICS 0/,
+  'active only on the Guition S3, the GS-T3E v2 and v2.4 and the Panlee built like it');
 for (const fn of ['begin()', 'webRequestBegin(const char*, const char*)', 'webRequestEnd()',
   'webUploadBegin(const char*)', 'webIdle()', 'sampleNetwork()']) {
   assert.ok(header.includes(`inline void ${fn} {}`), `other profiles compile ${fn} to nothing`);
@@ -25,7 +25,7 @@ for (const fn of ['begin()', 'webRequestBegin(const char*, const char*)', 'webRe
 assert.match(header, /#else\n\ninline void begin\(\) \{\}\n\/\/ [^\n]*\nvoid enter\(Step step\);/);
 
 const source = read('src/core/diagnostics/loop_stall.cpp');
-assert.match(source, /^#include "src\/core\/diagnostics\/loop_stall.h"\n\n#include <Arduino.h>\n\nnamespace loop_stall \{/);
+assert.match(source, /^#include "src\/core\/diagnostics\/loop_stall.h"\n\n#include <Arduino.h>\n#include <esp_heap_caps.h>\n\nnamespace loop_stall \{/);
 assert.match(source, /\n#if HOMETILES_LOOP_STALL_DIAGNOSTICS\n/);
 const light = source.slice(source.lastIndexOf('#else'));
 assert.match(light, /constexpr uint32_t kSlowStepMs = 300;/);

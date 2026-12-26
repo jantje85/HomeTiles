@@ -19,17 +19,9 @@
 #include "driver/i2c_master.h"    // ESP32 I2C master driver library
 #include "esp_log.h"        // ESP32 logging library for debugging
 
-#include "src/devices/device_select.h"
-
 // Define the SDA (data) and SCL (clock) pins for I2C communication
-#if defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
-// CrowPanel P4 system I2C0 (touch, codec, HY2.0 port).
-#define EXAMPLE_I2C_MASTER_SDA GPIO_NUM_45  // SDA pin
-#define EXAMPLE_I2C_MASTER_SCL GPIO_NUM_46  // SCL pin
-#else
 #define EXAMPLE_I2C_MASTER_SDA GPIO_NUM_7  // SDA pin
 #define EXAMPLE_I2C_MASTER_SCL GPIO_NUM_8  // SCL pin
-#endif
 
 // Define the I2C frequency (400 kHz)
 #define EXAMPLE_I2C_MASTER_FREQUENCY (400 * 1000)  // I2C speed

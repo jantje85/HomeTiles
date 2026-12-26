@@ -46,6 +46,8 @@ void append_camera_scripts(String& html) {
   add_text("place", tr.camera_place);
   add_text("address", tr.camera_address);
   add_text("addEntity", tr.camera_add_entity);
+  add_text("action", tr.camera_action);
+  add_text("actionNone", tr.camera_action_none);
   add_text("addPlace", tr.camera_add_place);
   add_text("addWebcam", tr.camera_add_webcam);
   add_text("newWebcam", tr.camera_new_webcam);
@@ -62,6 +64,7 @@ void append_camera_scripts(String& html) {
   add_text("noPictureFound", tr.camera_no_picture_found);
   add_text("showsLast", tr.camera_tile_shows_last);
   add_text("siteBlocked", tr.camera_site_blocked);
+  add_text("onlyHttps", tr.camera_only_https);
   add_text("remove", tr.camera_remove);
   add_text("title", tr.admin_title);
   add_text("auto", tr.tile_title_auto);

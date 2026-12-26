@@ -26,13 +26,13 @@ const manager = read('src/ui/ui_manager.cpp');
 // it ends the search for a control that drags itself (a root has no gesture
 // bubbling, every swipe over it was blocked).
 const pressed = slice(manager, 'void UIManager::settings_gesture_indev_event_cb(lv_event_t* event) {', '\n}\n');
-assert.match(pressed, /const bool over_preview = tab == 0 && page_preview::contains\(pressed_object\);\s*if \(!started_on_home && !over_preview\) return;/);
+assert.match(pressed, /const bool over_preview = tab == 0 && page_preview::contains\(pressed_object\);[\s\S]*?if \(!started_on_home && !over_preview && !over_status\) return;/);
 assert.match(pressed, /object && lv_obj_get_parent\(object\) && object != self->tab_panels\[tab\];/);
-assert.doesNotMatch(pressed, /!over_preview &&/);
+assert.doesNotMatch(pressed.replace('!over_preview && !over_status) return;', ''), /!over_preview &&/);
 // A swipe that counts closes it before its action or page turn, after the
 // touch was let go of (no tap on the card).
 const edge = slice(manager, 'void UIManager::processSettingsGestureMotion(', '\n}\n');
-assert.match(edge, /lv_indev_reset\(input, nullptr\);\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*page_preview::close\(\);\s*runSwipeAction\(access_gesture_action\);/);
+assert.match(edge, /lv_indev_reset\(input, nullptr\);[\s\S]*?\n\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*page_preview::close\(\);\s*runSwipeAction\(access_gesture_action\);/);
 // A sideways swipe turns the page and the overview stays open, marking the
 // new one (user 2026-10-13: swiping turns, tapping decides).
 const turn = slice(manager, 'void UIManager::processPageSwipeMotion(', '\n}\n');

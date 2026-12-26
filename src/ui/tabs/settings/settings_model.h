@@ -27,6 +27,8 @@ struct DisplayValues {
   int brightness_min;
   int brightness_max;
   int sleep_index;  // sleep_steps() = never
+  int home_return_index;  // Back to Home (#163), sleep_steps() = never
+  int popup_close_index;  // an open popup's closing time, sleep_steps() = never
   int saver_index;
   int saver_brightness;
   int saver_brightness_min;
@@ -45,9 +47,34 @@ uint8_t rotation_index();
 // Touches: `final` once the finger lifts (saved then).
 void brightness_changed(int percent, bool final);
 void sleep_changed(int index, bool final);
+void home_return_changed(int index, bool final);
+void popup_close_changed(int index, bool final);
 void saver_changed(int index, bool final);
 void saver_brightness_changed(int percent, bool final);
 void rotation_selected(uint8_t index);
+// The Night mode group (#75, night_mode.h): what the screen does at night (0 as
+// always, 1 dimmer, 2 off), the times in half hours, the brightness at night and
+// after a touch, the sleep steps without "never" for the time after a touch.
+struct NightValues {
+  uint8_t mode;
+  int brightness;
+  int brightness_min;
+  int touch_brightness;
+  int after_index;
+};
+NightValues night_values();
+void night_mode_selected(uint8_t mode);
+enum class NightTime : uint8_t { Start = 0, End };
+constexpr uint8_t kNightTimeOptions = 48;
+const char* night_time_text(NightTime which);
+// The option's text; the stored time's option, kNightTimeOptions when Home
+// Assistant set one between two half hours.
+const char* night_time_option(uint8_t index);
+uint8_t night_time_selected(NightTime which);
+void night_time_picked(NightTime which, uint8_t index);
+void night_brightness_changed(int percent, bool final);
+void night_touch_changed(int percent, bool final);
+void night_after_changed(int index, bool final);
 // The Sound group (#123): the speaker volume and the microphone switch, the
 // same values Home Assistant sets. Shown only where the board has a speaker;
 // the switch only where it has a microphone too.
@@ -71,6 +98,11 @@ uint8_t theme_index();
 // two choices give 0 or 1.
 uint8_t theme_choice();
 void theme_selected(uint8_t index);
+// Pages that go with the finger, or change at once (user 2026-12-24: the choice
+// is the user's). Offered where the panel can (display_slide.h).
+bool page_slide_offered();
+bool page_slide_on();
+void page_slide_selected(bool on);
 bool layout_choice();
 uint8_t layout_index();
 void layout_selected(uint8_t index);
@@ -134,9 +166,6 @@ bool panel_address(char* buf, size_t len);
 // "Direct · Bridge <host>" on the direct link, "MQTT · Broker <host>" over
 // MQTT; false while neither is set up.
 bool bridge_route(char* buf, size_t len);
-// True while the panel uses the direct Bridge link, where pairing seals the
-// states as well as the commands.
-bool link_active();
 // The pairing number as "123 456" while it is shown.
 bool pairing_number(char* buf, size_t len);
 // A note after unpairing without the Bridge's answer (remove it in Home
@@ -231,5 +260,8 @@ const char* firmware_version();
 
 // ---------- Navigation ----------
 void close_settings();
+// The name of the place closing goes back to (Home, a page or a folder): the
+// head's way back shows it.
+const char* back_name();
 
 }  // namespace settings_model

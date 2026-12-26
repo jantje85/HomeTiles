@@ -15,7 +15,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
 const read = file => fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n?/g, '\n');
 
 // Persisted ID and policies.
-assert.match(read('src/types/tile_type.h'), /TILE_POWER_FLOW = 28,\n  TILE_VACUUM = 29,\n/);
+assert.match(read('src/types/tile_type.h'), /TILE_POWER_FLOW = 28,\n  TILE_VACUUM = 29[,\n]/);
 assert.match(read('src/types/tile_type_policy.h'), /\|\| type == TILE_VACUUM;/);
 assert.match(read('src/tiles/config/tile_geometry.h'), /type == TILE_FAN \|\| type == TILE_VACUUM;/);
 assert.match(read('src/ui/navigation/view_navigation.cpp'), /case TILE_VACUUM: return true;/);
@@ -41,7 +41,7 @@ assert.ok(tiles.includes('appendList("vacuums", parseSensorList(ha.vacuums_text)
 assert.ok(tiles.includes('&ha.fans_text, &ha.vacuums_text}'), 'the previews read the vacuum detail');
 const picker = read('src/web/admin/tiles/entity-picker.js');
 assert.ok(picker.includes("['calendar'], ['vacuum']"), 'the picker names the vacuum domain');
-assert.ok(picker.includes("'calendars', 'vacuums', 'places']"), 'the picker searches the vacuums list');
+assert.ok(picker.includes("'calendars', 'vacuums', 'places',"), 'the picker searches the vacuums list');
 
 // The detail state goes to its own cache; tiles and popup follow it.
 const control = read('src/types/device/device_control.cpp');
@@ -264,12 +264,13 @@ assert.match(header, /const char\* vacuum_states\[8\];/);
 assert.match(header, /const char\* entity_kind_labels\[24\];/);
 const i18n = read('src/core/i18n/i18n.cpp');
 const profiles = [...i18n.matchAll(/static const LocaleProfile kLocale(\w+) = \{([\s\S]*?\})\};\n/g)];
-assert.equal(profiles.length, 8, 'eight languages');
+assert.equal(profiles.length, 9, 'nine languages');
+const flowLabels = Number(header.match(/const char\* power_flow_labels\[(\d+)\];/)[1]);
 for (const [, code, body] of profiles) {
   const groups = [...body.matchAll(/\{("[^{}]*")\}/g)]
     .map(m => [...m[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(g => g[1]));
-  // Right before the Power flow labels (9): the vacuum labels and states.
-  const at = groups.findIndex((g, i) => g.length === labels.length - 1 && groups[i + 2]?.length === 9);
+  // Right before the Power flow labels: the vacuum labels and states.
+  const at = groups.findIndex((g, i) => g.length === labels.length - 1 && groups[i + 2]?.length === flowLabels);
   assert.ok(at > 0, `${code}: vacuum labels before the Power flow labels`);
   const tail = [groups[at], groups[at + 1]];
   assert.equal(tail[0].length, labels.length - 1, `${code}: vacuum labels`);

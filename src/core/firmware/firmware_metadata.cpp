@@ -21,24 +21,54 @@
 #elif defined(DEVICE_GUITION_JC1060P470C)
 #define FW_META_TARGET_DEVICE_KEY "guition_jc1060p470c"
 #define FW_META_TARGET_DISPLAY_NAME "Guition JC1060P470C"
+#elif defined(DEVICE_GUITION_JC1060P470C_V3)
+#define FW_META_TARGET_DEVICE_KEY "guition_jc1060p470c_v3"
+#define FW_META_TARGET_DISPLAY_NAME "Guition JC1060P470C V3"
 #elif defined(DEVICE_GUITION_JC1060P470C_V2)
 #define FW_META_TARGET_DEVICE_KEY "guition_jc1060p470c_v2"
 #define FW_META_TARGET_DISPLAY_NAME "Guition JC1060P470C V2"
 #elif defined(DEVICE_GUITION_JC4880P443_PORTRAIT)
 #define FW_META_TARGET_DEVICE_KEY "guition_jc4880p443_portrait"
 #define FW_META_TARGET_DISPLAY_NAME "Guition JC4880P443 Portrait"
+#elif defined(DEVICE_GUITION_JC1060F570C)
+#define FW_META_TARGET_DEVICE_KEY "guition_jc1060f570c"
+#define FW_META_TARGET_DISPLAY_NAME "Guition JC1060F570C"
 #elif defined(DEVICE_GUITION_ESP32_4848S040)
 #define FW_META_TARGET_DEVICE_KEY "guition_esp32_4848s040"
 #define FW_META_TARGET_DISPLAY_NAME "GUITION ESP32-4848S040"
 #elif defined(DEVICE_GOLDEN_SECURITY_GS_T3E_V2)
 #define FW_META_TARGET_DEVICE_KEY "golden_security_gs_t3e_v2"
 #define FW_META_TARGET_DISPLAY_NAME "Golden Security GS-T3E v2"
+#elif defined(DEVICE_GOLDEN_SECURITY_GS_T3E_V24)
+#define FW_META_TARGET_DEVICE_KEY "golden_security_gs_t3e_v24"
+#define FW_META_TARGET_DISPLAY_NAME "Golden Security GS-T3E v2.4"
+#elif defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
+#define FW_META_TARGET_DEVICE_KEY "elecrow_crowpanel_p4_10_1"
+#define FW_META_TARGET_DISPLAY_NAME "Elecrow CrowPanel P4 10.1"
+#elif defined(DEVICE_ELECROW_CROWPANEL_10_1)
+#define FW_META_TARGET_DEVICE_KEY "elecrow_crowpanel_10_1"
+#define FW_META_TARGET_DISPLAY_NAME "Elecrow CrowPanel Advanced 10.1"
+#elif defined(DEVICE_ELECROW_CROWPANEL_10_1_V10)
+#define FW_META_TARGET_DEVICE_KEY "elecrow_crowpanel_10_1_v10"
+#define FW_META_TARGET_DISPLAY_NAME "Elecrow CrowPanel 10.1 V1.0"
+#elif defined(DEVICE_BTT_PANDA_TOUCH)
+#define FW_META_TARGET_DEVICE_KEY "btt_panda_touch"
+#define FW_META_TARGET_DISPLAY_NAME "BTT Panda Touch"
+#elif defined(DEVICE_PANLEE_ZX3D95CE01S)
+#define FW_META_TARGET_DEVICE_KEY "panlee_zx3d95ce01s"
+#define FW_META_TARGET_DISPLAY_NAME "Panlee ZX3D95CE01S"
 #elif defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_4)
 #define FW_META_TARGET_DEVICE_KEY "waveshare_s3_touch_lcd_4"
 #define FW_META_TARGET_DISPLAY_NAME "Waveshare ESP32-S3 Touch LCD 4"
 #elif defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_4B)
 #define FW_META_TARGET_DEVICE_KEY "waveshare_s3_touch_lcd_4b"
 #define FW_META_TARGET_DISPLAY_NAME "Waveshare ESP32-S3 Touch LCD 4B"
+#elif defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_7)
+#define FW_META_TARGET_DEVICE_KEY "waveshare_s3_touch_lcd_7"
+#define FW_META_TARGET_DISPLAY_NAME "Waveshare ESP32-S3 Touch LCD 7"
+#elif defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_7B)
+#define FW_META_TARGET_DEVICE_KEY "waveshare_s3_touch_lcd_7b"
+#define FW_META_TARGET_DISPLAY_NAME "Waveshare ESP32-S3 Touch LCD 7B"
 #elif defined(DEVICE_WAVESHARE_TOUCH_LCD_4_3)
 #define FW_META_TARGET_DEVICE_KEY "waveshare_touch_lcd_4_3"
 #define FW_META_TARGET_DISPLAY_NAME "Waveshare Touch LCD 4.3"
@@ -48,9 +78,6 @@
 #elif defined(DEVICE_WAVESHARE_TOUCH_LCD_7)
 #define FW_META_TARGET_DEVICE_KEY "waveshare_touch_lcd_7"
 #define FW_META_TARGET_DISPLAY_NAME "Waveshare Touch LCD 7"
-#elif defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
-#define FW_META_TARGET_DEVICE_KEY "elecrow_crowpanel_p4_10_1"
-#define FW_META_TARGET_DISPLAY_NAME "Elecrow CrowPanel P4 10.1"
 #elif defined(DEVICE_WAVESHARE_TOUCH_LCD_7B)
 #define FW_META_TARGET_DEVICE_KEY "waveshare_touch_lcd_7b"
 #define FW_META_TARGET_DISPLAY_NAME "Waveshare Touch LCD 7B"
@@ -88,10 +115,14 @@
 #define FW_META_PROJECT_KEY "esp32_p4_homeassistant_display"
 
 // Only these profiles select the MIPI DSI clock that v3 silicon accepts;
-// the shared Waveshare P4 DSI driver does for every board it runs.
+// the shared Waveshare P4 DSI driver does for every board it runs. The 7B and
+// the CrowPanel leave the clock open and take the driver's own choice.
 #if defined(DEVICE_WAVESHARE_TOUCH_LCD_7B) || defined(DEVICE_WAVESHARE_TOUCH_LCD_10_1) || \
     defined(DEVICE_WAVESHARE_TOUCH_LCD_4_3) || defined(DEVICE_WAVESHARE_TOUCH_LCD_8) || \
-    defined(DEVICE_GUITION_JC8012P4A1_V2) || defined(DEVICE_WAVESHARE_P4_DSI_BOARD)
+    defined(DEVICE_WAVESHARE_4B) || defined(DEVICE_GUITION_JC4880P443_PORTRAIT) || \
+    defined(DEVICE_GUITION_JC8012P4A1_V2) || defined(DEVICE_GUITION_JC1060P470C_V3) || \
+    defined(DEVICE_WAVESHARE_TOUCH_LCD_7) || defined(DEVICE_ELECROW_CROWPANEL_10_1) || \
+    defined(DEVICE_WAVESHARE_P4_DSI_BOARD)
 #define FW_META_V3_PROFILE 1
 #else
 #define FW_META_V3_PROFILE 0

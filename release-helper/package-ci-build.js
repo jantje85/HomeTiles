@@ -4,14 +4,30 @@ const path = require('path');
 const repoRoot = path.resolve(__dirname, '..');
 const projectName = 'HomeTiles.ino';
 const versionFilePath = path.join(repoRoot, 'version.txt');
+const firmwareVersionPath = path.join(repoRoot, 'src/core/firmware/firmware_version.h');
 const otaSlotSize = 0x680000;
+// The factory image ends with the last partition (partitions.csv), at 16 MB on
+// every panel. The compiler pads it to the whole flash: 16 MB of nothing on
+// the panels with 32 MB, which the release and the installer carried along.
+const factoryImageSize = 0x1000000;
 
-const { releaseProfiles, releaseFileVersion } = require('../tools/device-catalog.js');
+const { releaseProfiles, candidateProfiles, releaseFileVersion } = require('../tools/device-catalog.js');
 const { parseFirmwareMetadata, assertReleaseMetadata } = require('./firmware-metadata.js');
 const { iconPxForDefine, findMklittlefs, addIconFileToFactory } = require('./factory-icon-file.js');
-const devices = new Map(releaseProfiles.map((profile) => [profile.key, profile]));
+// Candidates are packaged like release profiles; only their artifact name
+// (candidate-<key>) keeps them out of a release.
+const devices = new Map([...releaseProfiles, ...candidateProfiles].map((profile) => [profile.key, profile]));
+
+// A GitHub test build (firmware.yml) carries the beta name, a release the
+// name in version.txt.
+function readBetaVersion() {
+  const match = fs.readFileSync(firmwareVersionPath, 'utf8').match(/^#define HOMETILES_BETA_VERSION "([^"]+)"/m);
+  if (!match) throw new Error('HOMETILES_BETA_VERSION is missing in firmware_version.h');
+  return match[1];
+}
 
 function readVersion() {
+  if (process.env.HOMETILES_TEST_BUILD === 'true') return readBetaVersion();
   const text = fs.readFileSync(versionFilePath, 'utf8');
   const defineMatch = text.match(/^\s*#define\s+FW_VERSION\s+"([^"]+)"/m);
   if (defineMatch) {
@@ -119,7 +135,8 @@ function main() {
     throw new Error(`Build directory not found: ${buildDir}`);
   }
 
-  const version = releaseFileVersion(readVersion());
+  const firmwareVersion = readVersion();
+  const version = releaseFileVersion(firmwareVersion);
   const files = walkFiles(buildDir);
 
   const updatePath = selectSingleFile(
@@ -135,6 +152,10 @@ function main() {
 
   assertReleaseMetadata(parseFirmwareMetadata(fs.readFileSync(updatePath)), device);
   assertReleaseMetadata(parseFirmwareMetadata(fs.readFileSync(factoryPath), 0x10000), device);
+  // The name on the file and the one the panel shows must be the same.
+  if (!fs.readFileSync(updatePath).includes(Buffer.from(`${firmwareVersion}\0`))) {
+    throw new Error(`${deviceKey}: the image does not carry the version ${firmwareVersion}.`);
+  }
   const updateSize = fs.statSync(updatePath).size;
   if (updateSize > otaSlotSize) {
     throw new Error(
@@ -151,6 +172,11 @@ function main() {
     factory = added.factory;
     console.log(`[release-helper] ${deviceKey}: /${added.name} in the factory LittleFS at 0x${added.partition.offset.toString(16)}`);
   }
+
+  if (factory.length < factoryImageSize || factory.subarray(factoryImageSize).some((byte) => byte !== 0xff)) {
+    throw new Error(`${deviceKey}: the factory image does not end with the last partition at ${factoryImageSize} bytes.`);
+  }
+  factory = factory.subarray(0, factoryImageSize);
 
   ensureCleanDeviceOutputs(outDir, deviceKey);
 

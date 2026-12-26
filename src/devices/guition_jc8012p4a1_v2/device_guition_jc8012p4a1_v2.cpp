@@ -14,6 +14,7 @@
 #include <esp_cache.h>
 #include <esp_heap_caps.h>
 #include <esp_ldo_regulator.h>
+#include <esp_timer.h>
 #include <esp_lcd_panel_ops.h>
 #include <esp_lcd_panel_vendor.h>
 #include <esp_lcd_mipi_dsi.h>
@@ -23,10 +24,12 @@
 #include <driver/ppa.h>
 #include <hal/lcd_types.h>
 
-#include "src/core/display/display_flush_gate.h"
+#include "src/core/hardware/touch_sample.h"
 #include "src/devices/common/p4_dsi_ui_ppa.h"
+#include "src/devices/common/p4_dsi_writeback.h"
 #include "src/devices/common/p4_dsi_camera_presenter.h"
 #include "src/devices/common/p4_dsi_cpu_rotate.h"
+#include "src/devices/common/p4_dsi_refresh_sync.h"
 #include "src/devices/common/touch_one_euro.h"
 #include "src/devices/guition_jc8012p4a1_v2/vendor/displays_config.h"
 #include "src/devices/guition_jc8012p4a1_v2/vendor/gsl3680_touch.h"
@@ -50,9 +53,6 @@ constexpr uint32_t kPanelLaneCount = 2;
 constexpr uint32_t kPanelFrameBufferCount = 2;
 constexpr size_t kFillChunkRows = 40;
 constexpr uintptr_t kCacheLineSize = 64;
-// The largest span flush_framebuffer_rect writes back in one call (about 40
-// framebuffer rows).
-constexpr size_t kSingleWritebackMaxBytes = 64 * 1024;
 constexpr uint32_t kPpaPreviewTimeoutMs = 200;
 constexpr uint32_t kPpaPreviewGraceMs = 800;
 constexpr uint8_t kTouchReleaseDebounceReads = 0;
@@ -126,6 +126,9 @@ bool IRAM_ATTR on_color_trans_done(esp_lcd_panel_handle_t, esp_lcd_dpi_panel_eve
 }
 
 bool IRAM_ATTR on_refresh_done(esp_lcd_panel_handle_t, esp_lcd_dpi_panel_event_data_t*, void*) {
+  // When the panel read its frame: the waits before narrow writes
+  // (p4_dsi_readout.h).
+  p4_dsi_readout::noteRefresh();
   if (!g_refresh_done) {
     return false;
   }
@@ -310,26 +313,7 @@ void mark_dirty_rect(int32_t x, int32_t y, int32_t w, int32_t h) {
 }
 
 void flush_framebuffer_rect(const uint16_t* fb, int32_t x, int32_t y, int32_t w, int32_t h) {
-  if (!fb || w <= 0 || h <= 0) {
-    return;
-  }
-
-  const size_t stride = display_cfg.width;
-  const size_t row_bytes = static_cast<size_t>(w) * sizeof(uint16_t);
-  const uint16_t* first = fb + (static_cast<size_t>(y) * stride) + static_cast<size_t>(x);
-  // A short region (a small UI area turned by the CPU) takes one write-back
-  // over its rows' whole span: every esp_cache_msync call costs about 20 us,
-  // the clean lines between the rows almost nothing. One call per row cost
-  // ~0.3 ms per moving Power flow dot (b536 log: 2.3 flushes, 0.73 ms per
-  // frame). Wide regions keep one call per row.
-  const size_t span_bytes = ((static_cast<size_t>(h) - 1) * stride + static_cast<size_t>(w)) * sizeof(uint16_t);
-  if (h > 1 && span_bytes <= kSingleWritebackMaxBytes) {
-    flush_cache_for_dma(first, span_bytes);
-    return;
-  }
-  for (int32_t row = 0; row < h; ++row) {
-    flush_cache_for_dma(first + static_cast<size_t>(row) * stride, row_bytes);
-  }
+  p4_dsi_writeback::rect(fb, display_cfg.width, x, y, w, h, flush_cache_for_dma);
 }
 
 void invalidate_framebuffer_rect(uint16_t* fb, int32_t x, int32_t y, int32_t w, int32_t h) {
@@ -432,11 +416,19 @@ bool write_physical_to_panel(int32_t x, int32_t y, int32_t w, int32_t h, const u
     return false;
   }
 
+  // A narrow area (a dragged control) waits until the panel's read-out is
+  // clear of its rows (p4_dsi_readout.h); full-width bands go at once. A
+  // frame drawn out of sight is not read by the panel.
+  const bool narrow = p4_dsi_readout::narrow(w, panel_w);
+  if (narrow && !g_camera_presenter.hiddenUi()) p4_dsi_readout::beforeWrite(y, h);
+  const uint32_t copy_start_us = micros();
   copy_rect_to_fb(fb, x, y, w, h, data);
   mark_dirty_rect(x, y, w, h);
   g_camera_presenter.noteUiWrite(x, y, w, h, false);
+  if (narrow) p4_dsi_readout::afterWrite(h, micros() - copy_start_us);
   return true;
 }
+
 
 bool draw_landscape_area(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* data) {
   if (!data || w <= 0 || h <= 0) {
@@ -479,9 +471,15 @@ bool draw_landscape_area(int32_t x, int32_t y, int32_t w, int32_t h, const uint1
   // (p4_dsi_cpu_rotate.h) instead of through the PSRAM rotate buffer.
   if (g_panel_fb_ready) {
     if (uint16_t* fb = panel_fb()) {
+      // A small area waits until the panel's read-out is clear of its rows
+      // (p4_dsi_readout.h), before the turn: turned pixels lie in the cache,
+      // and lines the cache gives up early reach the framebuffer early.
+      if (!g_camera_presenter.hiddenUi()) p4_dsi_readout::beforeWrite(dst_y, dst_h);
+      const uint32_t copy_start_us = micros();
       p4_dsi_cpu_rotate::rotate_into(fb, display_cfg.width, dst_x, dst_y, w, h,
                                      data, (g_rotation & 0x02) != 0);
       flush_framebuffer_rect(fb, dst_x, dst_y, dst_w, dst_h);
+      p4_dsi_readout::afterWrite(dst_h, micros() - copy_start_us);
       mark_dirty_rect(dst_x, dst_y, dst_w, dst_h);
       g_camera_presenter.noteUiWrite(dst_x, dst_y, dst_w, dst_h, false);
       return true;
@@ -680,7 +678,7 @@ bool init_display() {
   dpi_cfg.virtual_channel = 0;
   dpi_cfg.dpi_clk_src = MIPI_DSI_DPI_CLK_SRC_DEFAULT;
   dpi_cfg.dpi_clock_freq_mhz = static_cast<float>(display_cfg.prefer_speed) / 1000000.0f;
-  dpi_cfg.pixel_format = LCD_COLOR_PIXEL_FORMAT_RGB565;
+  dpi_cfg.in_color_format = LCD_COLOR_FMT_RGB565;
   dpi_cfg.num_fbs = kPanelFrameBufferCount;
   dpi_cfg.video_timing.h_size = display_cfg.width;
   dpi_cfg.video_timing.v_size = display_cfg.height;
@@ -690,7 +688,6 @@ bool init_display() {
   dpi_cfg.video_timing.vsync_pulse_width = display_cfg.vsync_pulse_width;
   dpi_cfg.video_timing.vsync_back_porch = display_cfg.vsync_back_porch;
   dpi_cfg.video_timing.vsync_front_porch = display_cfg.vsync_front_porch;
-  dpi_cfg.flags.use_dma2d = true;
 
   jd9365_vendor_config_t vendor_cfg = {};
   vendor_cfg.init_cmds = guition_jc8012p4a1_v2_init_cmds;
@@ -700,7 +697,7 @@ bool init_display() {
   vendor_cfg.mipi_config.lane_num = kPanelLaneCount;
 
   esp_lcd_panel_dev_config_t panel_cfg = {};
-  panel_cfg.reset_gpio_num = display_cfg.lcd_rst;
+  panel_cfg.reset_gpio_num = static_cast<gpio_num_t>(display_cfg.lcd_rst);
   panel_cfg.rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB;
   panel_cfg.bits_per_pixel = 16;
   panel_cfg.flags.reset_active_high = false;
@@ -710,6 +707,13 @@ bool init_display() {
   err = esp_lcd_new_panel_jd9365(g_panel_io, &panel_cfg, &g_panel);
   if (err != ESP_OK) {
     Serial.printf("[Device/Guition JC8012P4A1 V2] JD9365 panel create failed err=%d\n", static_cast<int>(err));
+    return false;
+  }
+  // IDF 6 switches DMA2D copies on at the created DPI panel (was the
+  // use_dma2d flag of its configuration).
+  err = esp_lcd_dpi_panel_enable_dma2d(g_panel);
+  if (err != ESP_OK) {
+    Serial.printf("[Device] DPI DMA2D enable failed err=%d\n", static_cast<int>(err));
     return false;
   }
   log_step("JD9365 panel create OK");
@@ -758,31 +762,6 @@ bool init_display() {
   return true;
 }
 
-// A band's PPA rotation runs on while LVGL walks the next band
-// (display_flush_gate.h). Only the landscape PPA path: the upright layout and
-// the CPU rotation of small areas stay synchronous in displayPushPixels().
-bool async_rotate_begin(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t* data) {
-  if (!data || w <= 0 || h <= 0 || g_camera_presenter.upright()) return false;
-  const int32_t logical_w = display_cfg.height;
-  const int32_t logical_h = display_cfg.width;
-  if (x < 0 || y < 0 || (x + w) > logical_w || (y + h) > logical_h) return false;
-  if (g_ui_ppa.rotateBegin(g_camera_presenter, display_cfg.width, display_cfg.height,
-                           x, y, w, h, data, g_rotation) != p4_dsi_ui_ppa::Result::Drawn) {
-    return false;
-  }
-  // As draw_landscape_area marks a drawn rotation.
-  if (g_rotation & 0x02) {
-    mark_dirty_rect(y, logical_w - x - w, h, w);
-  } else {
-    mark_dirty_rect(logical_h - y - h, x, h, w);
-  }
-  return true;
-}
-
-bool async_rotate_done() { return g_ui_ppa.rotateDone(); }
-
-void async_rotate_finish() { g_ui_ppa.rotateFinish(g_camera_presenter); }
-
 bool init_touch() {
   if (g_touch) {
     return true;
@@ -827,8 +806,10 @@ bool DeviceGuitionJC8012P4A1V2::init() {
   if (!init_display()) {
     return false;
   }
-  // The display manager puts the gate into LVGL's draw dispatch.
-  display_flush_gate::set_backend({async_rotate_begin, async_rotate_done, async_rotate_finish});
+  // Wide bands go through the engine in the background (p4_dsi_ui_ppa.h).
+  p4_dsi_ui_ppa::registerBandCopy({&g_ui_ppa, &g_camera_presenter,
+                                   static_cast<int32_t>(display_cfg.width), static_cast<int32_t>(display_cfg.height),
+                                   &g_rotation, mark_dirty_rect, false});
   Serial.println("[Device/Guition JC8012P4A1 V2] Display OK");
 
   if (!init_touch()) {
@@ -857,6 +838,11 @@ bool DeviceGuitionJC8012P4A1V2::ppaCooldownActive() {
 
 void DeviceGuitionJC8012P4A1V2::displayPushPixels(int32_t x, int32_t y, int32_t w, int32_t h,
                                          const uint16_t* data) {
+  // The upright layout's wide bands: the PPA copies them into the framebuffer
+  // like it turns the landscape ones. The CPU copy of a full upright frame took
+  // 62-87 ms against 6-7 ms plus 15 ms of waiting in landscape (V2 b756
+  // FrameProbe "flush", user 2026-12-09).
+  if (p4_dsi_ui_ppa::drawStraightBand(x, y, w, h, data)) return;
   // The upright layout: straight into the panel (the shared way).
   if (g_camera_presenter.upright()) {
     g_camera_presenter.drawUpright(x, y, w, h, data, g_rotation);
@@ -1046,6 +1032,8 @@ bool DeviceGuitionJC8012P4A1V2::getTouch(int16_t& x, int16_t& y) {
   if (mapped_x >= logical_w) mapped_x = logical_w - 1;
   if (mapped_y >= logical_h) mapped_y = logical_h - 1;
 
+  touch_sample::note(mapped_x, mapped_y, micros());
+
   const uint32_t now = millis();
   const bool fresh = !g_touch_active;
   if (!g_touch_active) {
@@ -1126,7 +1114,15 @@ void DeviceGuitionJC8012P4A1V2::displayPowerSaveOff() {
   displayWake();
 }
 
+// The last flush of a frame (display_manager commit_display_if_last): a frame
+// drawn out of sight is shown now.
 void DeviceGuitionJC8012P4A1V2::displayWaitDisplay() {
+  if (g_panel_fb_ready) g_camera_presenter.showHiddenUi();
+}
+
+bool DeviceGuitionJC8012P4A1V2::displayBeginAtomicFrame(const char* reason) {
+  (void)reason;
+  return g_panel_fb_ready && g_camera_presenter.beginHiddenUi();
 }
 
 void DeviceGuitionJC8012P4A1V2::prepareForRestart() {

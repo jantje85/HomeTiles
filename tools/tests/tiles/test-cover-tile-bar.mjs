@@ -27,7 +27,7 @@ for (const marker of [
   'widget.bar = level_bar::create(card, tile);',
   'widget.bar_base = static_cast<int16_t>(level_bar::box(tile).base);',
   'level_bar::draw_fill(lv_event_get_layer(e), widget->bar, widget->level, widget->bar_base,',
-  'lv_color_hex(widget->fill_color), card);',
+  'lv_color_hex(widget->fill_color), card, false, widget->finger);',
   'const uint8_t value = cover_position_at(level_bar::value_at(widget.bar, widget.bar_base, point));',
   // The closed part like Home Assistant (75 % open fills a quarter); fully
   // open keeps the smallest piece with the handle.
@@ -65,5 +65,5 @@ const admin = read('src/types/cover/admin.js');
 assert.ok(admin.includes("bar.style.setProperty('--switch-accent', coverPreviewColor(state));") &&
   admin.includes('drawSwitchPreviewFill(bar);'));
 // The Lock, Alarm panel and Fan bars share the rule (.tile.device.switch-bar).
-assert.match(read('src/web/assets/admin.css'), /\.tile\.cover\.switch-bar > \.tile-switch,\s*\.tile\.device\.switch-bar > \.tile-switch \{/);
+assert.match(read('src/web/assets/admin.css'), /\.tile\.cover\.switch-bar > \.tile-switch,\s*\.tile\.timer_tile\.switch-bar > \.tile-switch,\s*\.tile\.device\.switch-bar > \.tile-switch \{/);
 console.log('Cover tile: compact half height, header with the position bar like the Switch dimmer');

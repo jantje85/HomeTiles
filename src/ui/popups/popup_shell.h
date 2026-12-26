@@ -40,6 +40,15 @@ bool popup_shell_over_screensaver();
 bool popup_shell_covers_over_screensaver(const lv_area_t& area);
 // The open popup's body (its card), nullptr without one.
 lv_obj_t* popup_shell_body();
+// The shell that holds the open popup (frame, header and body), nullptr
+// without one; `obj` lies in the open popup.
+lv_obj_t* popup_shell_root();
+bool popup_shell_contains(lv_obj_t* obj);
+// Closes the open popup the way its X does: the popup's own handler still
+// owns command completion, PIN handling and cleanup, and may refuse or only
+// go a step back (popup_shell_active() tells). False without an open popup
+// or while its X is disabled.
+bool popup_shell_request_close();
 // Sets the active popup body's background; the frame copies it on the next
 // sync. Used when an open popup follows its tile's color.
 void popup_shell_follow_tile_color(uint32_t color);
@@ -99,6 +108,10 @@ void popup_shell_delete_popups();
 // (popup_surface::g_open_surface): its fixed texts and icons, colored when it
 // was built, take that surface's roles (and back on the next opening).
 void popup_follow_surface(lv_obj_t* root);
+// The open surface changed while the popup shows (its tile got or lost its
+// fill, a light switched in the Light popup): the shown body's fixed texts
+// and icons take the new surface's roles.
+void popup_follow_open_surface();
 // An opener on a screen in another design than the last opener's (a
 // screensaver tile in its own Dark or Light, tile_screen.h, or back on the
 // panel's theme): every popup takes that design's roles now, before the

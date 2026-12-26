@@ -29,24 +29,42 @@ const char* apSsidForDevice() {
   return "Guition_JC1060P470C_Config";
 #elif defined(DEVICE_GUITION_JC1060P470C_V2)
   return "Guition_JC1060P470C_V2_Config";
+#elif defined(DEVICE_GUITION_JC1060P470C_V3)
+  return "Guition_JC1060P470C_V3_Config";
 #elif defined(DEVICE_GUITION_JC4880P443_PORTRAIT)
   return "Guition_JC4880P443_P_Config";
+#elif defined(DEVICE_GUITION_JC1060F570C)
+  return "Guition_JC1060F570C_Config";
 #elif defined(DEVICE_GUITION_ESP32_4848S040)
   return "Guition_4848S040_Config";
 #elif defined(DEVICE_GOLDEN_SECURITY_GS_T3E_V2)
   return "GS_T3E_V2_Config";
+#elif defined(DEVICE_GOLDEN_SECURITY_GS_T3E_V24)
+  return "GS_T3E_V24_Config";
+#elif defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
+  return "CrowPanel_P4_10_Config";
+#elif defined(DEVICE_ELECROW_CROWPANEL_10_1)
+  return "CrowPanel_10_1_Config";
+#elif defined(DEVICE_ELECROW_CROWPANEL_10_1_V10)
+  return "CrowPanel_10_1_V1_0_Config";
+#elif defined(DEVICE_BTT_PANDA_TOUCH)
+  return "BTT_Panda_Touch_Config";
+#elif defined(DEVICE_PANLEE_ZX3D95CE01S)
+  return "Panlee_ZX3D95CE01S_Config";
 #elif defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_4)
   return "Waveshare_S3_4_Config";
 #elif defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_4B)
   return "Waveshare_S3_4B_Config";
+#elif defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_7)
+  return "Waveshare_S3_7_Config";
+#elif defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_7B)
+  return "Waveshare_S3_7B_Config";
 #elif defined(DEVICE_WAVESHARE_TOUCH_LCD_4_3)
   return "Waveshare_LCD4_3_Config";
 #elif defined(DEVICE_WAVESHARE_TOUCH_LCD_5)
   return "Waveshare_LCD5_Config";
 #elif defined(DEVICE_WAVESHARE_TOUCH_LCD_7)
   return "Waveshare_LCD7_Config";
-#elif defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
-  return "CrowPanel_P4_10_Config";
 #elif defined(DEVICE_WAVESHARE_TOUCH_LCD_7B)
   return "Waveshare_LCD7B_Config";
 #elif defined(DEVICE_WAVESHARE_TOUCH_LCD_8)
@@ -65,7 +83,7 @@ const char* apSsidForDevice() {
 }
 
 void applyWifiAutoReconnectPolicy() {
-#if defined(CONFIG_ESP_WIFI_REMOTE_ENABLED) && CONFIG_ESP_WIFI_REMOTE_ENABLED
+#if defined(CONFIG_ESP_HOSTED_ENABLED) && CONFIG_ESP_HOSTED_ENABLED
   WiFi.setAutoReconnect(false);
 #else
   WiFi.setAutoReconnect(true);

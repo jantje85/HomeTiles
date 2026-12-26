@@ -1,4 +1,5 @@
 #include "src/ui/shared/ui_surface_style.h"
+#include "src/ui/shared/time_window.h"
 #include "src/types/device/device_tile.h"
 
 #include <algorithm>
@@ -54,6 +55,7 @@ struct View {
   bool upright = false;
   int16_t bar_base = 0;
   int16_t bar_width = 0;
+  int16_t finger = -1;  // where a finger holds the handle line (switch_layout::Dimmer::fill_at)
   // What the bar draws.
   bool available = false;
   BarKind kind = BarKind::None;
@@ -277,7 +279,7 @@ void bar_draw_cb(lv_event_t* e) {
       return;
     }
     case BarKind::Dimmer:
-      level_bar::draw_fill(layer, view->bar, view->level, view->bar_base, accent, card, view->upright);
+      level_bar::draw_fill(layer, view->bar, view->level, view->bar_base, accent, card, view->upright, view->finger);
       return;
     case BarKind::None:
       return;
@@ -316,7 +318,7 @@ void show_drag_level(View* view, uint8_t value);
 
 bool held_value(const View* view, uint8_t& value) {
   if (!g_hold.view || g_hold.view != view) return false;
-  if (!g_hold.dragging && static_cast<int32_t>(g_hold.until - millis()) <= 0) return false;
+  if (!g_hold.dragging && !time_window::active(g_hold.until, millis(), kRemoteBlockMs)) return false;
   value = g_hold.value;
   return true;
 }
@@ -424,7 +426,13 @@ void dimmer_event(View* view, lv_event_code_t code) {
   const uint8_t value = level_bar::value_at(view->bar, view->bar_base, point, view->upright);
   const bool changed = value != g_hold.value || code == LV_EVENT_PRESSED;
   g_hold.value = value;
+  const uint8_t old_level = view->level;
+  const int16_t old_finger = view->finger;
+  view->finger = static_cast<int16_t>(level_bar::along(view->bar, point, view->upright));
   if (changed) show_drag_level(view, value);
+  if (view->finger != old_finger) {
+    level_bar::invalidate_change(view->bar, view->bar_base, old_level, view->level, view->upright, old_finger, view->finger);
+  }
   if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
     start_hold(view, value);
     commit_level(view->entity, value);

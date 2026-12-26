@@ -11,6 +11,18 @@
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   }
 
+  // An export's file name tells the panels apart (issue #194): Home's own
+  // title (the head bar tab's, left out when it is the automatic one), the
+  // model and the start of the device ID, whose end is the same on many boards.
+  function exportFileName() {
+    const tab = document.querySelector('textarea.home-head-title')?.id.replace(/_head_tile_title$/, '');
+    const parts = ['hometiles', tab ? homeHeadState(tab).title : '', PANEL_MODEL, PANEL_ID.slice(0, 4)]
+      .map(part => part.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '')).filter(Boolean);
+    const now = new Date();
+    const time = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+    return [...parts, time.replace('T', '_').replace(/:/g, '-')].join('_') + '.json';
+  }
+
   function parseBgColorValue(value) {
     if (value === undefined || value === null) return 0;
     if (typeof value === 'string') {
@@ -146,11 +158,12 @@
         settings_tile: exportSettingsTileState(layoutData),
         // Every layout goes with the tiles (user 2026-10-21): the bar and
         // upright places with the pages, the screensaver clock and where
-        // Settings is parked per layout. Only a panel with the same screen
-        // takes them back.
+        // Settings is parked per layout. Another screen takes the layouts
+        // whose places fit into its own grid (layoutPlacesHere).
         layouts: layoutData?.success ? {
           screen_width: LAYOUTS.classic.screenW,
           screen_height: LAYOUTS.classic.screenH,
+          grids: {bar: [LAYOUTS.bar?.cols, LAYOUTS.bar?.rows], portrait: [LAYOUTS.portrait?.cols, LAYOUTS.portrait?.rows]},
           active: layoutData.stored,
           places: layoutData.places,
           clock: layoutData.clock,
@@ -169,8 +182,7 @@
           }
         }
       };
-      const ts = new Date().toISOString().replace(/[:.]/g, '-');
-      downloadJsonFile('waveshare_tiles_' + ts + '.json', JSON.stringify(payload, null, 2));
+      downloadJsonFile(exportFileName(), JSON.stringify(payload, null, 2));
       showNotification(t('exportCreated'));
     } catch (e) {
       showNotification(t('exportFailed'), false);
@@ -353,8 +365,9 @@
   // conflict, as the server would refuse it (tile_geometry::supported,
   // placementOverlaps). The places are the classic layout's, checked on the
   // stored grid whatever layout the panel shows (a 7 x 5 export against the
-  // head bar's 6 x 4 stopped every import, 2026-10-21).
-  function planImportGrid(sourceTiles, systemType, targetSystem, tab) {
+  // head bar's 6 x 4 stopped every import, 2026-10-21). `fit`: an export from
+  // another grid has no conflicts, its tiles are fitted into this one.
+  function planImportGrid(sourceTiles, systemType, targetSystem, tab, fit = false) {
     const tileCount = TILES_PER_GRID;
     const occupied = Array.from({ length: GRID_ROWS * 2 }, () => Array(GRID_COLS * 2).fill(false));
     const cells = (layout, mark) => {
@@ -395,6 +408,7 @@
     if (entries.length + (sourceSystem || targetSystem ? 1 : 0) > tileCount) {
       return { conflict: entries[entries.length - 1].tile };
     }
+    if (fit) return fitImportGrid(entries, sourceSystem, targetSystem);
 
     // An exported system tile replaces the target's; a target without one
     // (Settings hidden there) keeps it hidden and the place stays free.
@@ -431,6 +445,34 @@
     return { tiles, system: { ...targetSystem, ...best.layout } };
   }
 
+  // An export's grid on this panel's other one (fitImportPlaces): a tile
+  // without room lies in the classic storage, with a placeholder place.
+  function fitImportGrid(entries, sourceSystem, targetSystem) {
+    const system = targetSystem ? (sourceSystem ? sourceSystem.tile : targetSystem) : null;
+    const list = entries.map(({ tile, type }) => ({ type, place: tile, must: type === 4, stored: !!tile.layout_hidden }));
+    if (system) list.unshift({ type: importTileType(system), place: system, must: true, stored: false });
+    const places = fitImportPlaces(list, GRID_COLS, GRID_ROWS);
+    const lost = list.findIndex((entry, index) => entry.must && !places[index]);
+    if (lost >= 0) return { conflict: list[lost].place };
+    const systemPlace = system ? places.shift() : null;
+    const tiles = entries.map(({ tile }, index) => (places[index]
+      ? { ...tile, ...places[index], layout_hidden: false }
+      : { ...tile, layout_hidden: true, layout_spot: undefined, col: 0, row: 0 }));
+    const stored = entries.filter(({ tile }, index) => !tile.layout_hidden && !places[index]).length;
+    return { tiles, stored, system: system && { ...system, ...systemPlace }, systemExported: !!(system && sourceSystem) };
+  }
+
+  // Whether an export comes from another classic grid. It names its own with
+  // the screensaver; an older one or one made by hand shows it by a tile
+  // beside this grid.
+  function importNeedsFit(grids, sourceLayout) {
+    const cols = Number(sourceLayout?.grid_cols), rows = Number(sourceLayout?.grid_rows);
+    if (cols > 0 && rows > 0) return cols !== GRID_COLS || rows !== GRID_ROWS;
+    return Object.values(grids).some(tiles => Array.isArray(tiles) && tiles.some(tile => importTileType(tile) &&
+      !tile.layout_hidden && (Number(tile.col || 0) + Number(tile.span_w || 1) > GRID_COLS ||
+                              Number(tile.row || 0) + Number(tile.span_h || 1) > GRID_ROWS)));
+  }
+
   // Writes a planned grid over its current tiles: the old tiles go first
   // so no imported tile meets one of them, then the system tile takes its
   // place, then the imported tiles. Empty cells are not written. A folder
@@ -438,6 +480,8 @@
   // Where each exported tile landed ({source, view, target, index}), so the
   // other layouts' places follow their tiles (restoreImportLayouts).
   let importedSlots = [];
+  // How many tiles found no room on the screen, per layout (import-fit.js).
+  let importStored = {};
 
   async function applyImportGrid(folderId, currentTiles, plan, systemType, folderName, sourceToTarget = null,
                                  sourceFolderId = null) {
@@ -499,30 +543,99 @@
   const NEW_FOLDER_BACK_TILE = { type: 8, title: '', icon_name: 'arrow-left', col: 0, row: 0, span_w: 1, span_h: 1 };
 
   async function replaceFolderGridForImport(folderId, sourceTiles, systemType, folderName, sourceToTarget = null,
-                                           sourceFolderId = null) {
+                                           sourceFolderId = null, fit = false) {
     const currentTiles = await fetchTilesForImport(folderId);
     const targetSystem = currentTiles.find(tile => importTileType(tile) === systemType) || null;
-    const plan = planImportGrid(sourceTiles, systemType, targetSystem, tabByFolder[folderId] || '');
+    const plan = planImportGrid(sourceTiles, systemType, targetSystem, tabByFolder[folderId] || '', fit);
     if (plan.conflict) throw new TileImportError('Import layout conflict', 'stopped', plan.conflict, folderName);
     await applyImportGrid(folderId, currentTiles, plan, systemType, folderName, sourceToTarget, sourceFolderId);
   }
 
-  // Every layout of an export from a panel with the same screen comes back
-  // with its tiles (user 2026-10-21: all three together). The classic places
+  // The head bar and upright grids of the boards' screens, for backups that do
+  // not name theirs (before 2026-12-17).
+  const BACKUP_GRIDS = {
+    '1280x800': {bar: [6, 4], portrait: [4, 6.5]}, '1280x720': {bar: [5, 3], portrait: [3, 6]},
+    '1024x600': {bar: [5, 3], portrait: [3, 6]}, '720x720': {bar: [3, 3]}, '480x480': {bar: [3, 3]},
+    '800x480': {bar: [4, 3], portrait: [3, 5.5]}, '480x800': {bar: [4, 3], portrait: [3, 5.5]}
+  };
+
+  // A layout's places from the backup on this panel's grid: {folder: {view:
+  // {place, stored}}}, or null when the backup has none or does not tell its
+  // grid. Places are cells: they stay where they are, the screensaver's keep
+  // to the bottom rows, and a tile beside the screen (the layout window's
+  // storage) stays beside it. `squeezed`: the folders this grid cannot hold.
+  function layoutPlacesHere(layouts, key) {
+    const places = layouts.places?.[key];
+    if (!places || typeof places !== 'object') return null;
+    const to = [Number(LAYOUTS[key].cols), Number(LAYOUTS[key].rows)];
+    const sameScreen = Number(layouts.screen_width) === LAYOUTS.classic.screenW &&
+      Number(layouts.screen_height) === LAYOUTS.classic.screenH;
+    const from = sameScreen ? to
+      : [layouts.grids?.[key], BACKUP_GRIDS[`${layouts.screen_width}x${layouts.screen_height}`]?.[key]]
+        .find(grid => Array.isArray(grid) && grid.length === 2 && grid.every(value => Number(value) > 0));
+    if (!from) return null;
+    const moved = {}, squeezed = new Set();
+    for (const [folder, views] of Object.entries(places)) {
+      const here = moved[folder] = {};
+      for (const [view, place] of Object.entries(views || {})) {
+        if (!Array.isArray(place) || place.length !== 4) continue;
+        const [col, row, w, h] = place.map(Number);
+        if (sameScreen) {
+          here[view] = {place, stored: false};
+        } else if (col < 0 || row < 0 || col + w > from[0] || row + h > from[1]) {
+          here[view] = {stored: true, place: [col + w > from[0] ? Math.max(to[0], col + to[0] - from[0]) : col,
+                                              row + h > from[1] ? Math.max(to[1], row + to[1] - from[1]) : row, w, h]};
+        } else {
+          const at = Number(folder) === SCREENSAVER_FOLDER_ID ? row + to[1] - from[1] : row;
+          here[view] = {place: [col, at, w, h], stored: false};
+          if (at < 0 || col + w > to[0] || at + h > to[1]) squeezed.add(folder);
+        }
+      }
+    }
+    return {folders: moved, squeezed};
+  }
+
+  // One folder's places in a layout: {view here: place}. `tiles`: {key: its
+  // view in the backup, view, type, must, classic: its classic place here}.
+  // Without places in the backup the classic ones are the start, for the
+  // layout the panel shows: its tiles would lie unseen in the storage.
+  function importFolderPlaces(key, tiles, folder, squeezed, top) {
+    const layout = LAYOUTS[key];
+    const places = {};
+    if (folder && !squeezed) {
+      for (const tile of tiles) if (folder[tile.key]) places[tile.view] = folder[tile.key].place;
+      return places;
+    }
+    const entries = tiles.map(tile => {
+      const known = folder ? folder[tile.key] : tile.classic;
+      const [col, row, span_w, span_h] = known?.place || [0, 0, 1, 1];
+      return {type: tile.type, place: {col, row, span_w, span_h}, must: tile.must, stored: !known || known.stored};
+    });
+    const fitted = fitImportPlaces(entries, Number(layout.cols), Number(layout.rows), top);
+    // The panel refuses a layout with a folder out of reach.
+    if (entries.some((entry, index) => entry.must && !fitted[index])) return null;
+    tiles.forEach((tile, index) => {
+      const place = fitted[index];
+      if (place) places[tile.view] = [place.col, place.row, place.span_w, place.span_h];
+      else if (folder?.[tile.key]?.stored) places[tile.view] = folder[tile.key].place;
+      else if (!entries[index].stored) importStored[key] = (importStored[key] || 0) + 1;
+    });
+    return places;
+  }
+
+  // Every layout of an export comes back with its tiles (user 2026-10-21: all
+  // three together), on another screen fitted into its grid. The classic places
   // came with the tiles; the bar and upright places go to the imported tiles
   // (their new IDs) and the screensaver's (its slot keys, screensaver_places.h),
   // with the pages, the screensaver clock and where Settings is parked.
   // False when the panel refused a layout (its reason in the log).
   async function restoreImportLayouts(layouts, sourceToTarget, screensaverTiles) {
-    if (!layouts || typeof layouts !== 'object') return true;
-    if (Number(layouts.screen_width) !== LAYOUTS.classic.screenW ||
-        Number(layouts.screen_height) !== LAYOUTS.classic.screenH) return true;
+    if (!layouts || typeof layouts !== 'object') layouts = {};
+    const shown = typeof ACTIVE_LAYOUT === 'string' ? ACTIVE_LAYOUT : '';
     const tiles = {};
     for (const target of new Set(importedSlots.map(slot => slot.target))) {
       tiles[target] = await fetchTilesForImport(target);
     }
-    const screensaverKeys = {};
-    for (const entry of screensaverTiles || []) screensaverKeys[entry.sourceIndex + 1] = entry.targetIndex + 1;
     // A page whose folder did not come along leaves its slot free.
     const pages = Array.isArray(layouts.places?.pages)
       ? layouts.places.pages.map(id => (Number(id) > 0 ? sourceToTarget[Number(id)] ?? 0 : 0))
@@ -542,26 +655,38 @@
       if (!LAYOUTS[key]?.available) continue;
       const request = {layout: key};
       if (typeof parked[layoutIndex] === 'boolean') request.settings_parked = parked[layoutIndex];
-      const places = key !== 'classic' ? layouts.places?.[key] : null;
-      if (places && typeof places === 'object') {
-        const folders = {};
-        for (const slot of importedSlots) {
-          const place = places[String(slot.source)]?.[String(slot.view)];
-          const view = tiles[slot.target]?.[slot.index]?.view_id;
-          if (!Array.isArray(place) || !view) continue;
-          (folders[slot.target] = folders[slot.target] || {})[view] = place;
+      const places = key !== 'classic' ? layoutPlacesHere(layouts, key) : null;
+      const folders = {};
+      if (key !== 'classic' && (places || key === shown)) {
+        for (const target of Object.keys(tiles).map(Number)) {
+          const slots = importedSlots.filter(slot => slot.target === target);
+          const source = String(slots[0].source);
+          const folder = places?.folders[source];
+          if (!folder && key !== shown) continue;
+          // Back is not shown below a head bar, a page's folder tile not on Home.
+          const list = slots.map(slot => ({slot, tile: tiles[target]?.[slot.index]})).filter(({tile}) => tile?.view_id &&
+            importTileType(tile) !== 8 && !(target === 0 && importTileType(tile) === 4 && places && pages &&
+                                            pages.includes(Number(tile.navigate_target))));
+          const found = importFolderPlaces(key, list.map(({slot, tile}) => ({
+            key: String(slot.view), view: tile.view_id, type: importTileType(tile), must: [4, 7].includes(importTileType(tile)),
+            classic: {place: [tile.col, tile.row, tile.span_w, tile.span_h].map(Number), stored: !!tile.layout_hidden}
+          })), folder, !!places?.squeezed.has(source), 0);
+          if (found && Object.keys(found).length) folders[target] = found;
         }
-        const screensaverPlaces = places[String(SCREENSAVER_FOLDER_ID)];
-        if (screensaverTiles && screensaverPlaces && typeof screensaverPlaces === 'object') {
-          const saver = folders[SCREENSAVER_FOLDER_ID] = {};
-          for (const [sourceKey, place] of Object.entries(screensaverPlaces)) {
-            if (screensaverKeys[sourceKey] && Array.isArray(place)) saver[screensaverKeys[sourceKey]] = place;
-          }
+        // The screensaver's tiles keep their slots or got new ones. Without
+        // places in the backup the panel shows them by their classic ones
+        // (screensaver_places::find).
+        const saver = String(SCREENSAVER_FOLDER_ID);
+        const saverPlaces = places?.folders[saver];
+        if (screensaverTiles && saverPlaces) {
+          folders[saver] = importFolderPlaces(key, screensaverTiles.map(entry => ({
+            key: String(entry.sourceIndex + 1), view: entry.targetIndex + 1, type: importTileType(entry.tile), must: false
+          })), saverPlaces, !!places?.squeezed.has(saver), screensaverFirstRow(key, Number(LAYOUTS[key].rows)));
         }
         // A cell a shown tile took while Settings was parked stays that
         // tile's: the parked one's place there yields.
-        const parkedPlace = places['0']?.[String(parkedView)];
-        if (targetParkedView && Array.isArray(parkedPlace) && parkedPlace.length === 4) {
+        const parkedPlace = places?.squeezed.has('0') ? null : places?.folders['0']?.[String(parkedView)]?.place;
+        if (targetParkedView && Array.isArray(parkedPlace)) {
           const onScreen = p => p[0] >= 0 && p[1] >= 0 && p[0] + p[2] <= LAYOUTS[key].cols && p[1] + p[3] <= LAYOUTS[key].rows;
           const overlaps = p => p[0] < parkedPlace[0] + parkedPlace[2] && parkedPlace[0] < p[0] + p[2] &&
             p[1] < parkedPlace[1] + parkedPlace[3] && parkedPlace[1] < p[1] + p[3];
@@ -572,11 +697,13 @@
       }
       // The pages belong to both bar layouts: the first one stores them.
       // Pages have no PIN (an export carries none).
-      if (key === 'bar' && pages) {
+      if (key === 'bar' && pages && places) {
         request.pages = pages;
         request.unlock = true;
       }
-      const clock = key !== 'classic' ? layouts.clock?.[key] : null;
+      // The screensaver clock of every layout, the classic one too: its config
+      // carries only the place in the layout the panel showed.
+      const clock = layouts.clock?.[key];
       if (Array.isArray(clock) && clock.length === 4) request.clock = clock;
       if (Object.keys(request).length === 1) continue;
       const res = await fetch('/api/layouts', {method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -590,6 +717,21 @@
     return ok;
   }
 
+  // The screensaver's tiles with their classic storage: a tile made in a bar
+  // layout without room in the classic one has only a placeholder place there,
+  // under another tile. New backups mark it, older ones name it only in the
+  // layouts' places (classic_parked, keyed by slot + 1).
+  function screensaverTilesWithStorage(tiles, layouts, sameScreen) {
+    const parked = layouts?.places?.classic_parked?.[String(SCREENSAVER_FOLDER_ID)] || {};
+    return tiles.map((tile, index) => {
+      const spot = parked[String(index + 1)];
+      if (!tile || !(tile.layout_hidden || spot)) return tile;
+      const marked = {...tile, layout_hidden: true};
+      if (sameScreen && Array.isArray(spot) && spot.length === 4) marked.layout_spot = spot;
+      return marked;
+    });
+  }
+
   function prepareScreensaverTilesForImport(sourceTiles, sourceLayout) {
     const tileCount = TILES_PER_GRID;
     const sourceCols = Number(sourceLayout?.grid_cols || 0);
@@ -600,11 +742,21 @@
       .filter(entry => Number(entry.tile.type || 0) !== 0);
 
     if (sameLayout) {
-      return sourceEntries.slice(0, tileCount).map(entry => ({
-        targetIndex: entry.sourceIndex,
-        sourceIndex: entry.sourceIndex,
-        tile: entry.tile
-      }));
+      // A tile that finds its place taken goes to the classic storage: the
+      // panel would refuse it, and an import never stops halfway for it.
+      const size = value => (Number(value) >= 0.5 ? Number(value) : 1);
+      const shown = [];
+      return sourceEntries.slice(0, tileCount).map(entry => {
+        let tile = entry.tile;
+        if (!tile.layout_hidden) {
+          const place = {col: Number(tile.col || 0), row: Number(tile.row || 0), w: size(tile.span_w), h: size(tile.span_h)};
+          const taken = shown.some(other => place.col < other.col + other.w && other.col < place.col + place.w &&
+            place.row < other.row + other.h && other.row < place.row + place.h);
+          if (taken) tile = {...tile, layout_hidden: true};
+          else shown.push(place);
+        }
+        return {targetIndex: entry.sourceIndex, sourceIndex: entry.sourceIndex, tile};
+      });
     }
 
     // An import between 7xN and 4xN keeps the relative arrangement of the two
@@ -640,7 +792,7 @@
       const desiredRow = Math.min(GRID_ROWS - spanH, firstTargetRow + sourceRowOffset);
 
       let best = null;
-      for (let row = firstTargetRow; row <= GRID_ROWS - spanH; row += 0.5) {
+      for (let row = firstTargetRow; !tile.layout_hidden && row <= GRID_ROWS - spanH; row += 0.5) {
         for (let col = 0; col <= GRID_COLS - spanW; col += 0.5) {
           let free = true;
           for (let y = row * 2; y < (row + spanH) * 2 && free; y++) {
@@ -653,8 +805,16 @@
           if (!best || score < best.score) best = { row, col, score };
         }
       }
+      // No room here, or none where it came from: the classic storage, with a
+      // placeholder place. One tile too many never refuses the whole import.
       if (!best) {
-        throw new TileImportError('Screensaver grid does not fit', 'conflict', tile, t('importScreensaver'));
+        prepared.push({
+          targetIndex: prepared.length,
+          sourceIndex: entry.sourceIndex,
+          tile: {...tile, layout_hidden: true, layout_spot: undefined, col: 0, row: firstTargetRow,
+                 span_w: mediaTile ? MEDIA_TILE_MIN_SPAN : 1, span_h: mediaTile ? MEDIA_TILE_MIN_SPAN : 1}
+        });
+        continue;
       }
       for (let y = best.row * 2; y < (best.row + spanH) * 2; y++) {
         for (let x = best.col * 2; x < (best.col + spanW) * 2; x++) occupied[y][x] = true;
@@ -717,6 +877,15 @@
     }
   }
 
+  // The import's last line; with tiles that found no room on the shown layout
+  // it says how many lie in the storage, in the layout window's words.
+  function importDoneText() {
+    const count = importStored[typeof ACTIVE_LAYOUT === 'string' ? ACTIVE_LAYOUT : 'classic'] || 0;
+    if (!count) return t('importComplete');
+    const words = count === 1 ? t('layoutParkedTile') : t('layoutParkedTiles').replace('{n}', count);
+    return t('importComplete') + ' · ' + words.replace(/\*\*/g, '');
+  }
+
   async function importTilesPayload(payload) {
     try {
       if (!payload || typeof payload !== 'object') {
@@ -765,7 +934,9 @@
         ? payload.screensaver
         : null;
       const screensaverConfig = screensaverBlock?.config || payload.screensaver_config;
-      const screensaverGrid = screensaverBlock?.grid || payload.screensaver_grid;
+      const screensaverSource = screensaverBlock?.grid || payload.screensaver_grid;
+      const screensaverGrid = Array.isArray(screensaverSource)
+        ? screensaverTilesWithStorage(screensaverSource, layoutsBlock, sameScreen) : screensaverSource;
 
       // The Settings tile follows the export (issue #70): hidden there is
       // hidden here, shown there comes back at its exported place. Exports
@@ -782,23 +953,27 @@
       // the Settings tile where the export has it, every folder against the
       // Back tile a new folder gets (Home replaces every folder), and the
       // screensaver grid. A tile that does not fit stops the import here.
+      // An export from another grid is fitted into this one instead.
+      const fit = importNeedsFit(grids, screensaverBlock?.source_layout);
       let homeTiles = homeSource ? await fetchTilesForImport(0) : null;
       const targetSettings = homeTiles ? homeTiles.find(tile => importTileType(tile) === 7) || null : null;
       const homePlan = homeSource
-        ? planImportGrid(homeSource, 7, settingsHidden ? null : (targetSettings || { type: 7 }), tabByFolder[0] || '')
+        ? planImportGrid(homeSource, 7, settingsHidden ? null : (targetSettings || { type: 7 }), tabByFolder[0] || '', fit)
         : null;
       if (homePlan?.conflict) throw new TileImportError('Import layout conflict', 'conflict', homePlan.conflict, folderName(0));
       // The steps: Home's old tiles cleared and its new ones written, every
       // folder's tiles (a new folder has only its Back tile), the screensaver's
       // old and new tiles, and one per layout restored at the end.
       let steps = 3;
+      importStored = {classic: homePlan?.stored || 0};
       if (homePlan) {
         steps += homePlan.tiles.length + (homePlan.system ? 1 : 0) +
           homeTiles.filter(tile => ![0, 7].includes(importTileType(tile))).length;
       }
       for (const folderId of sourceFolderIds) {
-        const plan = planImportGrid(grids[String(folderId)], 8, NEW_FOLDER_BACK_TILE, '');
+        const plan = planImportGrid(grids[String(folderId)], 8, NEW_FOLDER_BACK_TILE, '', fit);
         if (plan.conflict) throw new TileImportError('Import layout conflict', 'conflict', plan.conflict, folderName(folderId));
+        importStored.classic += plan.stored || 0;
         steps += plan.tiles.length + (plan.system ? 1 : 0);
       }
       const screensaverTiles = Array.isArray(screensaverGrid)
@@ -851,7 +1026,7 @@
           }
           await replaceFolderGridForImport(
             targetFolderId, grids[String(sourceFolderId)], 8, folderName(sourceFolderId), sourceToTarget,
-            sourceFolderId);
+            sourceFolderId, fit);
           pendingFolderIds.splice(i, 1);
           progressed = true;
           targetFolders = await fetchFoldersForImport();
@@ -877,9 +1052,11 @@
 
       try { localStorage.removeItem('tileDrafts'); } catch (e) {}
       importProgress = null;
-      setImportProgress(t('importComplete'), 'done', 'success');
-      showNotification(t('importComplete'));
-      setTimeout(() => location.reload(), 600);
+      const done = importDoneText();
+      setImportProgress(done, 'done', 'success');
+      showNotification(done);
+      // Time to read that tiles are waiting in the storage.
+      setTimeout(() => location.reload(), done === t('importComplete') ? 600 : 5000);
     } catch (e) {
       console.error('Tile import failed:', e);
       importProgress = null;
@@ -1033,6 +1210,9 @@
       fd.append('key_modifier', tile.key_modifier || 20);
       fd.append('clock_time_format', (tile.sensor_gauge_min !== undefined && tile.sensor_gauge_min !== null) ? tile.sensor_gauge_min : 0);
       fd.append('clock_date_format', (tile.sensor_gauge_max !== undefined && tile.sensor_gauge_max !== null) ? tile.sensor_gauge_max : 0);
+    } else if (safeType === 30) {
+      // The Timer's preset length in seconds (types/timer/web_handler.cpp).
+      fd.append('timer_length', Number(tile.sensor_gauge_min) > 0 ? String(Math.floor(Number(tile.sensor_gauge_min))) : '0');
     } else if (safeType === 12) {
       fd.append('weather_entity', tile.sensor_entity || tile.weather_entity || '');
       fd.append('weather_temperature_sensor', tile.weather_temperature_sensor || '');
@@ -1068,8 +1248,13 @@
     } else if (safeType === MEDIA_TILE_TYPE) {
       fd.append('media_entity', tile.sensor_entity || tile.media_entity || '');
       fd.append('media_layout', Number(tile.sensor_display_mode) === 1 ? '1' : '0');
+      const mediaBits = Number(tile.key_code) || 0;
+      fd.append('media_volume', (mediaBits & 1) ? '1' : '0');
+      fd.append('media_more', (mediaBits & 2) ? '1' : '0');
     } else if (safeType === 17) {
       fd.append('climate_entity', tile.sensor_entity || tile.climate_entity || '');
+      // What its header shows (types/climate/web_handler.cpp).
+      fd.append('climate_view', Number(tile.sensor_display_mode) === 1 ? '1' : '0');
       fd.append(
         'climate_slots_packed',
         (tile.sensor_gauge_min !== undefined &&
@@ -1086,6 +1271,7 @@
       }
     } else if (safeType === 19) {
       fd.append('cover_entity', tile.sensor_entity || tile.cover_entity || '');
+      fd.append('sensor_value_font', tile.sensor_value_font ?? 0);
       if (tile.popup_open_mode !== undefined && tile.popup_open_mode !== null) {
         fd.append('popup_open_mode', tile.popup_open_mode);
       }
@@ -1101,6 +1287,7 @@
     } else if (safeType === 24 || safeType === 25 || safeType === 26 || safeType === 29) {
       const kind = devicePreviewKind(safeType);
       fd.append(kind + '_entity', tile.sensor_entity || tile[kind + '_entity'] || '');
+      fd.append('sensor_value_font', tile.sensor_value_font ?? 0);
       if (safeType === 26) fd.append('bar_orientation', Number(tile.bar_orientation) === 1 ? '1' : '0');
       if (safeType === 29) {
         fd.append('vacuum_layout', Number(tile.sensor_display_mode) === 1 ? '1' : '0');
@@ -1115,7 +1302,7 @@
       fd.append('camera_entries', tile.camera_entries || '');
       const picture = cameraPictureOptionsOf(tile);
       fd.append('camera_shows', picture.shows);
-      fd.append('camera_display', picture.picture ? '1' : '0');
+      fd.append('camera_display', cameraDisplay(picture));
       fd.append('camera_fit', picture.fit);
       fd.append('camera_every', String(picture.every));
       fd.append('camera_transparency', String(picture.transparency));

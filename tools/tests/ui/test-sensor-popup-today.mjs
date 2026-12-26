@@ -97,7 +97,7 @@ assert.match(fn(popup, 'calc_time_axis'),
 // ---- The tile shares the helpers -------------------------------------------
 const tileRenderer = read('src/tiles/runtime/tile_renderer.cpp');
 assert.match(fn(tileRenderer, 'tile_graph_local_day'), /now = static_cast<int64_t>\(time\(nullptr\)\);\s*return graph_today::local_day\(now, day_start, day_end\);/);
-assert.match(fn(tileRenderer, 'apply_tile_graph_history'), /graph_today::drop_before\(values, day\);/);
-assert.match(fn(tileRenderer, 'apply_tile_graph_history'), /if \(day_axis\) graph_today::lay_out\(values, day\);/);
+assert.match(fn(tileRenderer, 'fill_tile_graphs'), /graph_today::drop_before\(values, day\);/);
+assert.match(fn(tileRenderer, 'fill_tile_graphs'), /if \(day_axis\) graph_today::lay_out\(values, day\);/);
 
 console.log('Sensor popup: Today on a Today tile, the 24H elsewhere');

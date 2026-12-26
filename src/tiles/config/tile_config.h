@@ -109,8 +109,14 @@ static inline bool tilePlaceSupported(int type, float col, float row, float span
 
 enum TilePopupOpenMode : uint8_t {
   TILE_POPUP_OPEN_LONG_PRESS = 0,
-  TILE_POPUP_OPEN_SHORT_PRESS = 1
+  TILE_POPUP_OPEN_SHORT_PRESS = 1,
+  // No popup at all (#158, Sensor tiles): the tile does nothing when tapped.
+  // Older firmware reads it as a long press.
+  TILE_POPUP_OPEN_NEVER = 2
 };
+
+// The types whose tile can open no popup at all (#158).
+static inline bool tileTypeAllowsNoPopup(int type) { return type == TILE_SENSOR; }
 
 enum SwitchPopupOpenModeStorage : uint8_t {
   TILE_SWITCH_POPUP_MODE_LEGACY = 0,
@@ -498,6 +504,18 @@ static inline bool powerFlowOption(const Tile& tile, uint8_t bit) {
   return tile.type == TILE_POWER_FLOW && (tile.key_code & bit) != 0;
 }
 
+// Media tile options in key_code like Power flow's (#159, user 2026-12-11,
+// mockup build/design-mockups/media-power): the volume (a speaker on the left
+// of the transport row) and more buttons (three dots on the right: on/off,
+// stop, shuffle, repeat). Off by default: a tile looks as before.
+static constexpr uint8_t kMediaVolumeBit = 0x01;
+static constexpr uint8_t kMediaMoreBit = 0x02;
+static constexpr uint8_t kMediaOptionBits = 0x03;
+
+static inline bool mediaTileOption(const Tile& tile, uint8_t bit) {
+  return tile.type == TILE_MEDIA && (tile.key_code & bit) != 0;
+}
+
 // Clock/Text/Back use the otherwise unused display mode byte: 0 inherits
 // borders, 1 hides them.
 static inline bool tileBorderEnabled(const Tile& tile) {
@@ -826,6 +844,9 @@ static inline uint8_t getTilePopupOpenMode(const Tile& tile) {
   if (!tileTypeStoresPopupModeDirectly(tile.type)) {
     return TILE_POPUP_OPEN_LONG_PRESS;
   }
+  if (tile.popup_open_mode == TILE_POPUP_OPEN_NEVER && tileTypeAllowsNoPopup(tile.type)) {
+    return TILE_POPUP_OPEN_NEVER;
+  }
   return (tile.popup_open_mode == TILE_POPUP_OPEN_SHORT_PRESS)
              ? TILE_POPUP_OPEN_SHORT_PRESS
              : TILE_POPUP_OPEN_LONG_PRESS;
@@ -848,6 +869,10 @@ static inline void setTilePopupOpenMode(Tile& tile, uint8_t mode) {
     return;
   }
   if (!tileTypeStoresPopupModeDirectly(tile.type)) return;
+  if (mode == TILE_POPUP_OPEN_NEVER && tileTypeAllowsNoPopup(tile.type)) {
+    tile.popup_open_mode = TILE_POPUP_OPEN_NEVER;
+    return;
+  }
   tile.popup_open_mode = (mode == TILE_POPUP_OPEN_SHORT_PRESS)
                              ? TILE_POPUP_OPEN_SHORT_PRESS
                              : TILE_POPUP_OPEN_LONG_PRESS;
@@ -979,6 +1004,10 @@ struct SettingsTileSnapshot;
 
 class TileConfig {
 public:
+  // A test build's file manager deleted something of the internal storage:
+  // folders and page files are looked for again.
+  static void filesDeletedByHand();
+
   // Stand-alone grid for the screensaver. Its reserved storage ID is not a
   // folder, so it appears neither in the folder list nor in the navigation. It
   // is still stored in exactly the same packed LittleFS format as every normal
@@ -993,6 +1022,10 @@ public:
   // The classic layout's places whatever layout is shown (tile_layouts.h):
   // export, import and the Layout window work on them.
   bool loadFolderGridClassic(uint16_t folder_id, TileGridConfig& out);
+  // Reads one sidecar file that no grid load has read yet into the text
+  // cache; false once every file is cached. Called from the idle loop so the
+  // first load of a folder does not open its files one by one.
+  bool warmSidecarTextStep();
   bool saveFolderGridClassic(uint16_t folder_id, TileGridConfig& grid);
   bool loadScreensaverGrid(TileGridConfig& out);
   bool loadFolderGridEntitiesOnly(uint16_t folder_id, TileEntitySlot* out, size_t count);

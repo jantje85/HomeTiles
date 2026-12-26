@@ -114,7 +114,8 @@ assert.match(off, /releaseState\(\);[\s\S]*networkManager\.publishBridgeConfig\(
 
 // Number-comparison pairing (contract v2).
 const start = channel.slice(channel.indexOf('bool startPairing() {'), channel.indexOf('PairingPhase pairingPhase() {'));
-assert.match(start, /if \(g_state\) return false;/, 'a paired panel unpairs first');
+assert.match(start, /const PairStart start = pairStart\(g_state != nullptr, networkManager\.linkConfigured\(\)\);\s*if \(start == PairStart::Refused\) return false;/,
+  'a panel paired over the direct link unpairs first');
 assert.ok(start.indexOf('x25519::selfTest()') < start.indexOf('allocPreferPsram(sizeof(Attempt))'),
   'the RFC 7748 self-test runs before every attempt');
 for (const field of ['secret', 'n_p']) {
@@ -164,11 +165,13 @@ const serviceFn = channel.slice(channel.indexOf('void service() {'));
 assert.match(serviceFn, /if \(!g_state\) \{[\s\S]{0,300}if \(g_clear_status && networkManager\.isMqttConnected\(\) &&\s*static_cast<uint32_t>\(now - last_clear_ms\) >= kClearRetryMs\) \{\s*last_clear_ms = now;\s*publishStatus\(\);/,
   'a clear that could not be queued is retried every 5 s');
 assert.match(channel, /constexpr uint32_t kClearRetryMs = 5000;/);
-const x25519 = readRepoFile('src/core/security/x25519.cpp');
-assert.match(x25519, /#include <mbedtls\/ecp\.h>/);
-assert.match(x25519, /#error/, 'a build without Curve25519 fails loudly');
-assert.match(x25519, /MBEDTLS_ECP_DP_CURVE25519/);
-assert.match(x25519, /mbedtls_ecp_mul\(/, 'the curve arithmetic stays in mbedTLS');
+const x25519 = readRepoFile('src/core/security/x25519.cpp').replace(/\r\n/g, '\n');
+// mbedTLS 4 (arduino-esp32 4.0.0) has no public ECP API: X25519 runs in PSA.
+assert.match(x25519, /#include <psa\/crypto\.h>/);
+assert.match(x25519, /#if !defined\(PSA_WANT_ECC_MONTGOMERY_255\) \|\| !defined\(PSA_WANT_ALG_ECDH\)\n#error/,
+  'a build without Curve25519 fails loudly');
+assert.match(x25519, /psa_set_key_type\(&attributes, PSA_KEY_TYPE_ECC_KEY_PAIR\(PSA_ECC_FAMILY_MONTGOMERY\)\);\n\s*psa_set_key_bits\(&attributes, 255\);/);
+assert.match(x25519, /psa_raw_key_agreement\(/, 'the curve arithmetic stays in the crypto library');
 assert.match(x25519, /0x4a, 0x5d, 0x9d, 0x5b/, 'the self-test uses the RFC 7748 section 6.1 shared secret');
 
 const doc = readRepoFile('docs-dev/command-encryption.md');

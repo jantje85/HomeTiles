@@ -37,11 +37,11 @@ assert.match(read('src/web/server/handlers/web_admin_tiles.cpp'),
 const renderer = read('src/types/power_flow/renderer.cpp');
 const batteryColor = renderer.slice(renderer.indexOf('uint32_t battery_node_color('),
   renderer.indexOf('\n}\n', renderer.indexOf('uint32_t battery_node_color(')) + 3);
-assert.match(batteryColor, /if \(in\.has_battery && -in\.battery >= kIdleWatts\) return kBatteryColor;\s*if \(st\.battery_rules && has_charge\) return tile_icon_colors::bar_color\(st\.battery_bar, charge\);\s*return kBatteryOutColor;/);
+assert.match(batteryColor, /if \(in\.has_battery && takes\(in\.battery\)\) return kBatteryColor;\s*if \(st\.battery_rules && has_charge\) return tile_icon_colors::bar_color\(st\.battery_bar, charge\);\s*return kBatteryOutColor;/);
 assert.ok(renderer.includes('st->battery_rules = tile_icon_colors::own_bar(tile.icon_colors.c_str(), st->battery_bar);'));
 assert.ok(renderer.includes('color_node(st, st.node[kNodeBattery], battery_node_color(st, in, has_charge, charge));'));
-assert.ok(renderer.includes('node_color(flows.home_source == kNodeCount ? kNodeGrid : flows.home_source, in)'), 'home unchanged');
-assert.ok(renderer.includes('const uint32_t color = live ? node_color(line_source(static_cast<Line>(line), flows), in) : st.idle_color;'),
+assert.ok(renderer.includes('flows.home_source == kNodeCount ? node_color(kNodeGrid, in) : source_color(flows.home_source)'), 'home unchanged');
+assert.ok(renderer.includes('const uint32_t color = live ? source_color(line_source(static_cast<Line>(line), flows)) : st.idle_color;'),
   'lines unchanged');
 assert.match(renderer, /constexpr uint32_t kHeaderIconColor = 0xF29C06;/);
 
@@ -195,8 +195,8 @@ int main() {
   assert(st.battery_rules);
   FlowTileState off;
   assert(!tile_icon_colors::own_bar(${JSON.stringify('v2\n\nsrc rules self off\n' + userBar)}, off.battery_bar));
-  Inputs rest; rest.has_battery = true; rest.battery = 300.0f;
-  Inputs charge = rest; charge.battery = -300.0f;
+  Inputs rest; rest.has_battery = true; rest.battery = from_signed(300.0f, false);
+  Inputs charge = rest; charge.battery = from_signed(-300.0f, false);
   const struct { float soc; uint32_t color; } cases[] = {{5, 0xEF4444}, {12, 0xEF4444}, {12.5f, 0xF59E0B}, {17, 0xF59E0B},
     {18, 0xFACC15}, {29, 0xFACC15}, {30, 0x4DB6AC}, {78, 0x4DB6AC}, {0, 0xEF4444}, {100, 0x4DB6AC}};
   for (const auto& c : cases) assert(battery_node_color(st, rest, true, c.soc) == c.color);

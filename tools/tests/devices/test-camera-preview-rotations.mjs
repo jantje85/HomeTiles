@@ -18,15 +18,22 @@ const walk = (dir) => fs.readdirSync(dir, {withFileTypes: true}).flatMap((entry)
 
 // How each device presents a camera frame. A new device must be added here.
 const kinds = {
-  // ESP32-S3: software JPEG, LVGL draws the frame (camera_stream.cpp never
-  // asks these for direct output).
+  // ESP32-S3 and ESP32-S31: software JPEG, LVGL draws the frame
+  // (camera_stream.cpp never asks these for direct output).
+  btt_panda_touch: 'lvgl',
+  guition_jc1060f570c: 'lvgl',
   golden_security_gs_t3e_v2: 'lvgl',
+  golden_security_gs_t3e_v24: 'lvgl',
   guition_esp32_4848s040: 'lvgl',
+  panlee_zx3d95ce01s: 'lvgl',
   waveshare_s3_touch_lcd_4: 'lvgl',
   waveshare_s3_touch_lcd_4b: 'lvgl',
   // ESP32-P4 panels: the shared PPA presenter, given the panel's rotation.
+  elecrow_crowpanel_10_1: 'presenter',
+  elecrow_crowpanel_10_1_v10: 'presenter',
   guition_jc1060p470c: 'presenter',
   guition_jc1060p470c_v2: 'presenter',
+  guition_jc1060p470c_v3: 'presenter',
   guition_jc4880p443_portrait: 'presenter',
   guition_jc8012p4a1: 'presenter',
   guition_jc8012p4a1_v2: 'presenter',
@@ -87,7 +94,9 @@ for (const file of walk(devicesDir).filter((name) => /\.(cpp|h)$/.test(name))) {
   if (relative.length < 2) continue;  // device.cpp only forwards
   const source = fs.readFileSync(file, 'utf8');
   for (const definition of cppFunctionDefinitions(source)) {
-    if (!definition.name.endsWith('::displayTryFullFramePreview')) continue;
+    // Qualified (DeviceX::name) or written inside the driver's namespace block.
+    if (definition.name !== 'displayTryFullFramePreview' &&
+        !definition.name.endsWith('::displayTryFullFramePreview')) continue;
     assert.ok(!found.has(relative[0]), `${relative[0]}: two direct preview definitions`);
     found.set(relative[0], {file: relative.join('/'), body: definition.body});
   }
@@ -155,6 +164,7 @@ class Arduino_DSI_Display {
   int16_t height() const { return (rotation & 1) ? W : H; }
   uint16_t* getFramebuffer() { return fb.data(); }
   void flush(bool = false) { ++flushes; }
+  void endSlide(bool) {}  // a page under way is another test's
   void draw16bitRGBBitmap(int16_t x, int16_t y, uint16_t* bitmap, int16_t w, int16_t h) {
     for (int j = 0; j < h; ++j)
       for (int i = 0; i < w; ++i) put(rotation, x + i, y + j, bitmap[j * w + i]);

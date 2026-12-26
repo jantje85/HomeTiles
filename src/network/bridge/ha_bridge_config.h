@@ -114,6 +114,15 @@ public:
   bool supportsVacuums() const { return entity_search_ >= 6; }
   // Rain radar places, webcams and the place search (Bridge level 7).
   bool supportsCameraSources() const { return entity_search_ >= 7; }
+  // Lists that are searched only: an icon color's source entity
+  // ("icon_sources") and a message rule's entity ("any") (Bridge level 8).
+  bool supportsSearchOnlyLists() const { return entity_search_ >= 8; }
+  // The View select's "screensaver" target (#176; Bridge level 9): an older
+  // Bridge drops a catalog page with an id it does not know.
+  bool supportsViewScreensaver() const { return entity_search_ >= 9; }
+  // A Camera tile may show its camera's video (types/camera/tile_video.h):
+  // the Bridge announced "tile_video".
+  bool supportsTileVideo() const { return tile_video_ >= 1; }
   // The live Bridge configuration announced "push": 1. Such a Bridge sends
   // name, unit and icon changes by itself, so the panel's periodic refresh is
   // only a slow safety net. Not stored: 0 until the configuration arrived.
@@ -170,6 +179,7 @@ private:
   HaEntityKeyMap icons_index_;
   uint8_t entity_search_ = 0;
   uint8_t push_ = 0;
+  uint8_t tile_video_ = 0;
   // Call after every complete blob swap (load/save/applyJson). The single-value
   // updates maintain blob and index together, except updateSensorValue(),
   // which marks the values blob stale until materializeValuesBlob().

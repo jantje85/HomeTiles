@@ -1,4 +1,5 @@
 #include "src/ui/shared/ui_surface_style.h"
+#include "src/ui/shared/time_window.h"
 #include "src/types/cover/renderer.h"
 
 #include <ArduinoJson.h>
@@ -338,7 +339,7 @@ void show_view(GridType grid_type, uint8_t index);
 // moments ago.
 bool held_value(GridType grid_type, uint8_t index, uint8_t& value) {
   if (!g_drag.data || g_drag.data->grid_type != grid_type || g_drag.data->index != index) return false;
-  if (!g_drag.dragging && static_cast<int32_t>(g_drag.block_until - millis()) <= 0) return false;
+  if (!g_drag.dragging && !time_window::active(g_drag.block_until, millis(), kRemoteBlockMs)) return false;
   value = g_drag.value;
   return true;
 }
@@ -403,7 +404,7 @@ void bar_draw_cb(lv_event_t* e) {
   if (!widget || !widget->bar || !widget->available) return;
   const lv_color_t card = lv_obj_get_style_bg_color(lv_obj_get_parent(widget->bar), LV_PART_MAIN);
   level_bar::draw_fill(lv_event_get_layer(e), widget->bar, widget->level, widget->bar_base,
-                       lv_color_hex(widget->fill_color), card);
+                       lv_color_hex(widget->fill_color), card, false, widget->finger);
 }
 
 // A drag step: the bar and the state line follow the finger; only the
@@ -443,7 +444,13 @@ void bar_event_cb(lv_event_t* e) {
   const uint8_t value = cover_position_at(level_bar::value_at(widget.bar, widget.bar_base, point));
   const bool changed = value != g_drag.value || code == LV_EVENT_PRESSED;
   g_drag.value = value;
+  const uint8_t old_level = widget.level;
+  const int16_t old_finger = widget.finger;
+  widget.finger = static_cast<int16_t>(level_bar::along(widget.bar, point));
   if (changed) show_local_position(data, widget, value);
+  if (widget.finger != old_finger) {
+    level_bar::invalidate_change(widget.bar, widget.bar_base, old_level, widget.level, false, old_finger, widget.finger);
+  }
   if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
     start_hold();
     commit_position(data->entity_id, value);
@@ -634,7 +641,7 @@ lv_obj_t* render_cover_tile(lv_obj_t* parent, int col, int row,
 
   if (header) {
     // The shared header (tile_header.h) like the Switch tile: title and
-    // state beside the disc; from 1.5 rows the title top right and the state
+    // state beside the disc; from 1.5 rows the title alone beside it and the state
     // at the chosen Sensor value size centered between the disc and the bar.
     const bool tall = !compact && tile.span_h > 1.0f;
     const tile_header::Header text = tile_header::create(card, tile, tall, level_bar::box(tile).top);
@@ -667,18 +674,7 @@ lv_obj_t* render_cover_tile(lv_obj_t* parent, int col, int row,
     }
   }
 
-  if (!header && tile.title.length()) {
-    widget.title_label = lv_label_create(card);
-    set_label_style(widget.title_label, lv_color_hex(ui_theme::text()),
-                    tile_layout::header_title_font());
-    lv_obj_set_width(widget.title_label, LV_PCT(70));
-    lv_obj_set_style_text_align(widget.title_label, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_label_set_long_mode(widget.title_label, LV_LABEL_LONG_DOT);
-    hometiles_title::tile(widget.title_label, tile.title.c_str(), true);
-    lv_obj_align(widget.title_label, LV_ALIGN_TOP_RIGHT,
-                 tile_layout::scale_480(4),
-                 tile_layout::scale_480(4));
-  }
+  if (!header && tile.title.length()) widget.title_label = tile_header::corner_title(card, tile, tile.title.c_str());
   if (!header) {
     // After the title exists, so the disc can lift the whole header.
     if (widget.icon_label) tile_icon_disc::add_round(card, widget.icon_label);
@@ -720,10 +716,11 @@ lv_obj_t* render_cover_tile(lv_obj_t* parent, int col, int row,
               tile_renderer_get_tile_config(data->grid_type, data->index);
           CoverPopupInit init = popup_init(data->grid_type, data->index);
           if (!tile || !init.entity_id.length()) return;
-          // For now the popup keeps the global tile color and does not follow the
-          // tile (tile_icon_source::forget_popup_source); icon and circle match it.
+          // The popup inherits the tile background, including a rules tint, and
+          // follows it while open (between touches, tile_icon_source).
           init.bg_color = tileDefaultBgColor();
-          tile_icon_source::forget_popup_source(static_cast<lv_obj_t*>(lv_event_get_current_target(event)));
+          init.bg_color = tile_icon_source::popup_background(
+              static_cast<lv_obj_t*>(lv_event_get_current_target(event)), init.bg_color);
           finish_press_before_popup(event);
           show_cover_popup(init);
         },

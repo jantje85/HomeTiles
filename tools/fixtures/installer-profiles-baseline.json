@@ -18,7 +18,7 @@
     {
       "key": "waveshare_4b",
       "buildProfile": "waveshare_b4",
-      "label": "Waveshare 4B / 86 Panel",
+      "label": "Waveshare 4B / 86 Panel (ESP32-P4 before v3.0)",
       "chipFamily": "ESP32-P4",
       "siliconVariant": "pre_v3",
       "minimumRevision": 1,
@@ -26,7 +26,7 @@
       "acceptsLegacyDescriptor": true,
       "flashSize": 33554432,
       "status": "supported",
-      "hardwareCheck": "The label identifies an ESP32-P4-WIFI6-Touch-LCD-4B or ESP32-P4-86-Panel-ETH-2RO."
+      "hardwareCheck": "The label identifies an ESP32-P4-WIFI6-Touch-LCD-4B or ESP32-P4-86-Panel-ETH-2RO with an ESP32-P4 revision before v3.0."
     },
     {
       "key": "waveshare_touch_lcd_4_3",
@@ -79,7 +79,7 @@
     {
       "key": "waveshare_touch_lcd_7",
       "buildProfile": "waveshare_7",
-      "label": "Waveshare Touch LCD 7 inch",
+      "label": "Waveshare Touch LCD 7 inch (ESP32-P4 before v3.0)",
       "chipFamily": "ESP32-P4",
       "siliconVariant": "pre_v3",
       "minimumRevision": 1,
@@ -87,7 +87,7 @@
       "acceptsLegacyDescriptor": true,
       "flashSize": 33554432,
       "status": "validation-pending",
-      "hardwareCheck": "The device is the 7-inch ESP32-P4-WIFI6-Touch-LCD model."
+      "hardwareCheck": "The device is the 7-inch ESP32-P4-WIFI6-Touch-LCD model with an ESP32-P4 revision before v3.0."
     },
     {
       "key": "waveshare_touch_lcd_10_1",
@@ -99,7 +99,7 @@
       "maximumRevision": 199,
       "acceptsLegacyDescriptor": true,
       "flashSize": 33554432,
-      "status": "validation-pending",
+      "status": "supported",
       "hardwareCheck": "The device is the 10.1-inch ESP32-P4-WIFI6-Touch-LCD model."
     },
     {
@@ -125,7 +125,7 @@
       "maximumRevision": 199,
       "acceptsLegacyDescriptor": true,
       "flashSize": 16777216,
-      "status": "validation-pending",
+      "status": "supported",
       "hardwareCheck": "The full model suffix is JC1060P470C_I_W_Y."
     },
     {
@@ -134,7 +134,7 @@
       "label": "Waveshare Touch LCD 7B / 7B-C (ESP32-P4 before v3.0)",
       "chipFamily": "ESP32-P4",
       "flashSize": 33554432,
-      "status": "validation-pending",
+      "status": "supported",
       "metadataDeviceKey": "waveshare_touch_lcd_7b",
       "siliconVariant": "pre_v3",
       "minimumRevision": 1,
@@ -145,10 +145,10 @@
     {
       "key": "waveshare_touch_lcd_7b_rev3",
       "buildProfile": "waveshare_7b_rev3",
-      "label": "Waveshare Touch LCD 7B / 7B-C (ESP32-P4 v3.1 or newer, experimental)",
+      "label": "Waveshare Touch LCD 7B / 7B-C (ESP32-P4 v3.1 or newer)",
       "chipFamily": "ESP32-P4",
       "flashSize": 33554432,
-      "status": "validation-pending",
+      "status": "supported",
       "hardwareCheck": "The rear label says ESP32-P4-WIFI6-Touch-LCD-7B or 7B-C and esptool chip-id reports ESP32-P4 revision v3.1 or newer. Revision v3.0 is unsupported by the pinned toolchain.",
       "metadataDeviceKey": "waveshare_touch_lcd_7b",
       "siliconVariant": "post_v3",
@@ -166,7 +166,7 @@
       "maximumRevision": 199,
       "acceptsLegacyDescriptor": true,
       "flashSize": 16777216,
-      "status": "validation-pending",
+      "status": "supported",
       "hardwareCheck": "The device is the JC1060P470C V2 / New Panel variant."
     },
     {
@@ -184,7 +184,7 @@
       "label": "Waveshare ESP32-S3 Touch LCD 4B",
       "chipFamily": "ESP32-S3",
       "flashSize": 16777216,
-      "status": "validation-pending",
+      "status": "supported",
       "hardwareCheck": "The rear label says ESP32-S3-Touch-LCD-4B."
     }
   ]

@@ -14,6 +14,13 @@
 #include <esp_ldo_regulator.h>
 #include <string.h>
 
+#include "src/devices/common/full_frame_paint.h"
+#include "src/devices/common/p4_dsi_readout.h"
+#include "src/devices/common/p4_dsi_slide_engine.h"
+#include "src/devices/common/p4_dsi_ui_ppa.h"
+#include "src/devices/page_slide_select.h"
+#include "src/devices/waveshare_4b/dsi_display.h"
+#include "src/devices/waveshare_4b/panel_probe.h"
 #include "src/devices/waveshare_4b/waveshare_sdmmc.h"
 #include "src/devices/waveshare_4b/vendor/displays_config.h"
 #include "src/devices/waveshare_4b/vendor/gt911.h"
@@ -31,8 +38,9 @@ constexpr int kMipiPhyLdoVoltageMv = 2500;
 constexpr int kPanelPowerLdoChannel = 4;
 constexpr int kPanelPowerLdoVoltageMv = 3300;
 
-Arduino_ESP32DSIPanel* g_dsi_panel = nullptr;
-Arduino_DSI_Display* g_gfx = nullptr;
+// Timings and init table of the fitted panel (ST7703 or JD9365DA).
+const DisplayConfig* g_panel_cfg = &SCREEN_DEFAULT;
+DeviceWaveshare4B::DsiDisplay* g_gfx = nullptr;
 esp_lcd_touch_handle_t g_touch = nullptr;
 i2c_master_bus_handle_t g_i2c_bus = nullptr;
 esp_ldo_channel_handle_t g_panel_power_ldo = nullptr;
@@ -54,6 +62,40 @@ size_t g_turn_copy_bytes = 0;
 bool g_turn_copy_failure_logged = false;
 
 void apply_backlight(uint8_t value);
+
+// The wide bands of a frame are copied by the PPA while LVGL walks the next
+// band, as on every other P4 board (p4_dsi_ui_ppa.h, user 2026-12-15).
+// Everything else stays Arduino_GFX's CPU copy: narrow areas, the last band
+// of a frame and whatever the engine does not take.
+p4_dsi_ui_ppa::Client g_ui_ppa("Waveshare4B");
+
+// The framebuffer Arduino_GFX draws into right now: the shown one, or the
+// hidden one of a frame drawn out of sight. None while camera frames own it.
+uint16_t* band_framebuffer() {
+  return g_gfx && !g_full_active ? g_gfx->getFramebuffer() : nullptr;
+}
+
+uint8_t band_quarter_turns() {
+  return g_gfx ? static_cast<uint8_t>(g_gfx->getRotation() & 0x03) : 0;
+}
+
+// The engine wrote the framebuffer's memory: the CPU cache gives up its
+// lines for those rows, or a stale line would be written back over them.
+// Arduino_GFX writes its own copies back at once, so no line here is dirty.
+bool band_written(int32_t x, int32_t y, int32_t w, int32_t h) {
+  uint16_t* framebuffer = g_gfx ? g_gfx->getFramebuffer() : nullptr;
+  if (!framebuffer || w <= 0 || h <= 0) return false;
+  constexpr uintptr_t kCacheLine = 64;
+  const uintptr_t first = reinterpret_cast<uintptr_t>(
+      framebuffer + static_cast<size_t>(y) * display_cfg.width + x);
+  const uintptr_t last = first +
+      (static_cast<size_t>(h - 1) * display_cfg.width + w) * sizeof(uint16_t);
+  const uintptr_t start = first & ~(kCacheLine - 1);
+  const uintptr_t end = (last + kCacheLine - 1) & ~(kCacheLine - 1);
+  return esp_cache_msync(reinterpret_cast<void*>(start), end - start,
+                         ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_INVALIDATE |
+                             ESP_CACHE_MSYNC_FLAG_TYPE_DATA) == ESP_OK;
+}
 
 void hold_panel_reset_low() {
   if (display_cfg.lcd_rst < 0) {
@@ -217,6 +259,26 @@ bool init_backlight() {
   return true;
 }
 
+// Chooses the panel configuration from the controller ID. A unit whose ID
+// cannot be read keeps the ST7703 path every earlier release used.
+void select_panel_config() {
+  const DeviceWaveshare4B::PanelProbeResult probe =
+      DeviceWaveshare4B::probePanel(SCREEN_DEFAULT.lane_bit_rate);
+  if (probe.kind == DeviceWaveshare4B::PanelKind::Jd9365) {
+    g_panel_cfg = &SCREEN_JD9365;
+  } else {
+    g_panel_cfg = &SCREEN_DEFAULT;
+  }
+  Serial.printf("[Device/Waveshare4B] Panel %s%s: %s, %u init commands, %u MHz\n",
+                DeviceWaveshare4B::panelKindName(probe.kind),
+                probe.kind == DeviceWaveshare4B::PanelKind::Unknown
+                    ? " (ST7703 fallback)"
+                    : "",
+                g_panel_cfg->name,
+                static_cast<unsigned>(g_panel_cfg->init_cmds_size),
+                static_cast<unsigned>(g_panel_cfg->prefer_speed / 1000000U));
+}
+
 bool init_display() {
   if (g_gfx) {
     return true;
@@ -226,30 +288,27 @@ bool init_display() {
     return false;
   }
   pulse_panel_reset();
+  select_panel_config();
 
-  g_dsi_panel = new Arduino_ESP32DSIPanel(
-      display_cfg.hsync_pulse_width,
-      display_cfg.hsync_back_porch,
-      display_cfg.hsync_front_porch,
-      display_cfg.vsync_pulse_width,
-      display_cfg.vsync_back_porch,
-      display_cfg.vsync_front_porch,
-      display_cfg.prefer_speed,
-      display_cfg.lane_bit_rate);
-  if (!g_dsi_panel) {
-    Serial.println("[Device/Waveshare4B] DSI panel allocation failed");
-    return false;
-  }
-
-  g_gfx = new Arduino_DSI_Display(
+  const DeviceWaveshare4B::DsiTimings timings = {
+      g_panel_cfg->hsync_pulse_width,
+      g_panel_cfg->hsync_back_porch,
+      g_panel_cfg->hsync_front_porch,
+      g_panel_cfg->vsync_pulse_width,
+      g_panel_cfg->vsync_back_porch,
+      g_panel_cfg->vsync_front_porch,
+      g_panel_cfg->prefer_speed,
+      g_panel_cfg->lane_bit_rate,
+  };
+  g_gfx = new DeviceWaveshare4B::DsiDisplay(
       display_cfg.width,
       display_cfg.height,
-      g_dsi_panel,
+      timings,
       display_cfg.rotation,
       display_cfg.auto_flush,
       display_cfg.lcd_rst,
-      display_cfg.init_cmds,
-      display_cfg.init_cmds_size);
+      g_panel_cfg->init_cmds,
+      g_panel_cfg->init_cmds_size);
   if (!g_gfx) {
     Serial.println("[Device/Waveshare4B] Display allocation failed");
     return false;
@@ -263,6 +322,22 @@ bool init_display() {
   g_gfx->fillScreen(0x0000);
   g_gfx->flush();
   g_gfx->displayOn();
+  g_ui_ppa.init();
+  p4_dsi_ui_ppa::registerFramebufferCopy({&g_ui_ppa,
+      static_cast<int32_t>(display_cfg.width), static_cast<int32_t>(display_cfg.height),
+      band_framebuffer, band_quarter_turns, band_written});
+  display_slide::offer([] {
+    if (g_full_active) return false;
+    if (g_gfx->initSlides()) {
+      display_slide::use(p4_dsi_slide_engine::engine(
+          [](PageWay way) { return !g_full_active && g_gfx->slideReady(way); },
+          [](PageWay way, int32_t head, int32_t strip, uint16_t background, uint16_t edge) {
+            return !g_full_active && g_gfx->beginSlide(way, head, strip, background, edge);
+          },
+          [](bool forward) { g_gfx->endSlide(forward); }, [] { return g_gfx->sliding(); }));
+    }
+    return true;
+  });
   return true;
 }
 
@@ -316,9 +391,27 @@ void DeviceWaveshare4B::displayPushPixels(int32_t x, int32_t y, int32_t w, int32
     return;
   }
 
+  // A narrow area (a dragged control) waits until the panel's read-out is
+  // clear of its rows (p4_dsi_readout.h); full-width bands go at once, and a
+  // frame drawn out of sight is not read. The panel rows per rotation are
+  // those Arduino_DSI_Display writes back from the cache.
+  const bool narrow = p4_dsi_readout::narrow(w, g_gfx->width());
+  int32_t rows = 0;
+  if (narrow && !g_gfx->hiddenFrame()) {
+    const uint8_t rotation = g_gfx->getRotation() & 0x03;
+    const int32_t panel_rows = (rotation & 0x01) ? g_gfx->width() : g_gfx->height();
+    int32_t first_row = y;
+    rows = h;
+    if (rotation == 1) { first_row = x; rows = w; }
+    else if (rotation == 2) first_row = panel_rows - y - h;
+    else if (rotation == 3) { first_row = panel_rows - x - w; rows = w; }
+    p4_dsi_readout::beforeWrite(first_row, rows);
+  }
+  const uint32_t copy_start_us = micros();
   g_gfx->draw16bitRGBBitmap((int16_t)x, (int16_t)y,
                             const_cast<uint16_t*>(data),
                             (int16_t)w, (int16_t)h);
+  if (rows > 0) p4_dsi_readout::afterWrite(rows, micros() - copy_start_us);
 }
 
 void DeviceWaveshare4B::displayPushPixelsDMA(int32_t x, int32_t y, int32_t w, int32_t h,
@@ -348,6 +441,7 @@ bool DeviceWaveshare4B::displayTryFullFramePreview(
     return false;
   }
 
+  g_gfx->endSlide(true);
   uint16_t* framebuffer = g_gfx->getFramebuffer();
   if (!framebuffer) return false;
 
@@ -426,9 +520,14 @@ bool DeviceWaveshare4B::displayFullFrameInfo(uint16_t& width, uint16_t& height,
 }
 
 bool DeviceWaveshare4B::displayBeginFullFrames() {
-  uint16_t* framebuffer = g_gfx ? g_gfx->getFramebuffer() : nullptr;
-  if (!framebuffer) return false;
+  if (!g_gfx) return false;
   if (g_full_active) return true;
+  // Pages under way and a frame drawn out of sight are shown first: the camera
+  // writes into the framebuffer the panel reads.
+  g_gfx->endSlide(true);
+  g_gfx->showHiddenFrame();
+  uint16_t* framebuffer = g_gfx->getFramebuffer();
+  if (!framebuffer) return false;
   const size_t bytes = static_cast<size_t>(display_cfg.width) *
                        static_cast<size_t>(display_cfg.height) * sizeof(uint16_t);
   if (!g_full_ui_copy) {
@@ -441,10 +540,14 @@ bool DeviceWaveshare4B::displayBeginFullFrames() {
   // Arduino_GFX writes through the cache and writes it back: the cache holds
   // the UI as shown.
   memcpy(g_full_ui_copy, framebuffer, bytes);
-  memset(framebuffer, 0, bytes);
-  g_gfx->flush(true);
+  // Black where the UI may not stay until the first full frame.
+  const bool black = !full_frame_paint::keep();
+  if (black) {
+    memset(framebuffer, 0, bytes);
+    g_gfx->flush(true);
+  }
   g_full_active = true;
-  Serial.println("[Device/Waveshare4B] Full screen: UI kept, screen black");
+  Serial.printf("[Device/Waveshare4B] Full screen: UI kept, %s\n", black ? "screen black" : "on screen until the first frame");
   return true;
 }
 
@@ -473,6 +576,7 @@ void DeviceWaveshare4B::displayEndFullFrames() {
   g_full_active = false;
   uint16_t* framebuffer = g_gfx ? g_gfx->getFramebuffer() : nullptr;
   if (framebuffer && g_full_ui_copy) {
+    full_frame_paint::into(g_full_ui_copy);
     memcpy(framebuffer, g_full_ui_copy,
            static_cast<size_t>(display_cfg.width) *
                static_cast<size_t>(display_cfg.height) * sizeof(uint16_t));
@@ -564,10 +668,22 @@ void DeviceWaveshare4B::displayPowerSaveOff() {
   apply_backlight(g_brightness);
 }
 
+// Also the last flush of a frame (display_manager commit_display_if_last): a
+// frame drawn out of sight is shown now.
 void DeviceWaveshare4B::displayWaitDisplay() {
   if (g_gfx) {
     g_gfx->flush();
+    g_gfx->showHiddenFrame();
   }
+}
+
+// One whole frame drawn out of sight and shown at its last flush
+// (DsiDisplay::beginHiddenFrame): a popup changing its color or a new cover
+// comes up in one piece; the caller redraws the screen. Not while the camera
+// full screen owns the framebuffer.
+bool DeviceWaveshare4B::displayBeginAtomicFrame(const char* reason) {
+  (void)reason;
+  return g_gfx && !g_full_active && g_gfx->beginHiddenFrame();
 }
 
 void DeviceWaveshare4B::prepareForRestart() {

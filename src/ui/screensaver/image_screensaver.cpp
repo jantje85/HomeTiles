@@ -23,6 +23,7 @@
 #include <misc/cache/instance/lv_image_cache.h>
 
 #include "src/core/display/dma2d_arbiter.h"
+#include "src/core/display/frame_list.h"
 #include "src/core/display/jpeg_padded_output.h"
 #include "src/ui/screensaver/wallpaper_cover.h"
 #include "src/ui/screensaver/composite_over_image.h"
@@ -66,8 +67,14 @@ constexpr size_t kMaxFileBytes = 8U * 1024U * 1024U;
 constexpr uint32_t kMaxDecodePixels = 2048U * 2048U;
 
 // Leave enough PSRAM after allocating decode buffers for the rest of the
-// UI: the cover worker, popups and LVGL intermediate buffers.
+// UI: the cover worker, popups and LVGL intermediate buffers. The P4 boards
+// have 32 MB; on the S3 (8 MB) and S31 (16 MB) it is 2 MB. A quarter of the
+// S31's 16 MB refused every picture, a tile's 55 KB too (discussion #193).
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
 constexpr size_t kMaxPsramReserveBytes = 4U * 1024U * 1024U;
+#else
+constexpr size_t kMaxPsramReserveBytes = 2U * 1024U * 1024U;
+#endif
 constexpr size_t kPpaBufferAlignment = 64;
 // The whole screen, its corners concentric with the tiles one grid gap
 // inside (grid_layout::kEdgePad).
@@ -121,12 +128,6 @@ struct ScreensaverState {
   uint8_t built_opacity = 0;
   // When the clock and tiles last moved (screensaver_pixel_shift.h).
   uint32_t last_shift_ms = 0;
-#if defined(HOMETILES_FROSTED_TILES)
-  // The slide blurred at a quarter of its size (frosted_backdrop.h), made
-  // from the cache's picture number frosted_generation.
-  frosted_backdrop::Copy frosted;
-  uint32_t frosted_generation = 0;
-#endif
   ~ScreensaverState() { delete shown_grid; }
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
   // Prepare a complete LVGL frame for smooth slide transitions: wallpaper,
@@ -149,6 +150,12 @@ screensaver_pixel_shift::Offset g_shift;
 // What the see-through tile cards draw under their fill; the cards hold its
 // address, so it lives as long as the firmware.
 frosted_backdrop::Backdrop g_backdrop;
+// The cache's picture number g_frosted_generation blurred at a quarter of its
+// size (frosted_backdrop.h). It outlives the overlay: the cache keeps its
+// picture for the next opening, and blurring that one again took 180 ms of
+// every opening (V2 b684, 320x200 of "Visible after 661 ms").
+frosted_backdrop::Copy g_frosted;
+uint32_t g_frosted_generation = 0;
 #endif
 // show_image_screensaver() is building the overlay (image_screensaver_covers_ui).
 bool g_opening = false;
@@ -502,8 +509,10 @@ uint8_t* read_wallpaper_file(const String& file_name, size_t& out_len) {
 // big-endian RGB565 = LV_COLOR_FORMAT_RGB565_SWAPPED. Any image size: the
 // decoder writes whole MCUs and the padding is cut off afterwards
 // (jpeg_padded_output.h); a 1280x854 wallpaper took 727 ms in TJpgDec when
-// only multiples of 16 used the hardware (V2 b300). An output that does not
-// match the expected MCU layout falls back to TJpgDec.
+// only multiples of 16 used the hardware (V2 b300). A size the driver turns
+// away by its header (width times height not divisible by 8) is declared with
+// its padding first. An output that does not match the expected MCU layout
+// falls back to TJpgDec.
 // A picture of exactly native_w x native_h (the screen, without zoom) comes
 // out in native byte order instead (BGR order = little-endian RGB565), so the
 // screensaver need not turn every pixel (finish_native_in_place); `native`
@@ -537,6 +546,27 @@ uint16_t* hw_decode_jpeg(const uint8_t* data, size_t len,
   const uint32_t rows = jpeg_padded_output::align_up(info.height, mcu_h);
   const uint32_t pixels = stride * rows;
   if (pixels > kMaxDecodePixels) return nullptr;
+
+  // The driver turns such a size away by its header alone
+  // (jpeg_padded_output::driver_refuses): the hardware gets a copy whose
+  // header names the padded size, the same whole MCUs it would have written.
+  struct PaddedCopy {
+    uint8_t* bytes = nullptr;
+    ~PaddedCopy() { free(bytes); }
+  } padded;
+  if (jpeg_padded_output::driver_refuses(info.width, info.height)) {
+    // The driver's own input buffer: aligned as its 2D-DMA wants it.
+    jpeg_decode_memory_alloc_cfg_t input_cfg{};
+    input_cfg.buffer_direction = JPEG_DEC_ALLOC_INPUT_BUFFER;
+    size_t input_bytes = 0;
+    padded.bytes = static_cast<uint8_t*>(jpeg_alloc_decoder_mem(len, &input_cfg, &input_bytes));
+    if (!padded.bytes || input_bytes < len) return nullptr;
+    memcpy(padded.bytes, data, len);
+    if (!jpeg_padded_output::declare_padded_size(padded.bytes, len, info.width, info.height, stride, rows)) {
+      return nullptr;
+    }
+    data = padded.bytes;
+  }
 
   const size_t requested_bytes = static_cast<size_t>(pixels) * sizeof(uint16_t);
   const bool own = !into || requested_bytes > into_bytes;
@@ -1495,19 +1525,12 @@ void rebuild_global_clock(ScreensaverState* st) {
 #if defined(HOMETILES_FROSTED_TILES)
 // The slide blurred once at a quarter of its size for the see-through tiles;
 // the copy is reused while the size stays, and kept for the same picture
-// shown again (a slideshow of one picture, a slide whose successor failed).
-void update_frosted_backdrop(ScreensaverState* st, const lv_image_dsc_t* picture) {
-  g_backdrop.picture = st->image;
-  if (st->frosted.rgb && picture && picture == g_cache_dsc &&
-      st->frosted_generation == g_cache_generation) {
-    g_backdrop.copy = st->frosted;
-    return;
-  }
+// shown again (a slideshow of one picture, a slide whose successor failed,
+// the cache's picture at the next opening). The preload makes it for the
+// first opening. False: this picture has no copy.
+bool blur_picture(const lv_image_dsc_t* picture) {
   const bool swapped = picture && picture->header.cf == LV_COLOR_FORMAT_RGB565_SWAPPED;
-  if (!picture || !picture->data || (picture->header.cf != LV_COLOR_FORMAT_RGB565 && !swapped)) {
-    g_backdrop.copy = frosted_backdrop::Copy{};
-    return;
-  }
+  if (!picture || !picture->data || (picture->header.cf != LV_COLOR_FORMAT_RGB565 && !swapped)) return false;
   const int w = picture->header.w;
   const int h = picture->header.h;
   const int sw = frosted_backdrop::shrunk(w);
@@ -1516,30 +1539,59 @@ void update_frosted_backdrop(ScreensaverState* st, const lv_image_dsc_t* picture
   // From LVGL's own pool, not the system PSRAM: the copy kept between the
   // slides' large pictures split the free PSRAM until a screenshot's 2 MB
   // no longer fitted (V2 b646: largest block 6015 -> 1983 KB).
-  if (st->frosted.rgb && (st->frosted.w != sw || st->frosted.h != sh)) {
-    lv_free(st->frosted.rgb);
-    st->frosted = frosted_backdrop::Copy{};
+  if (g_frosted.rgb && (g_frosted.w != sw || g_frosted.h != sh)) {
+    lv_free(g_frosted.rgb);
+    g_frosted = frosted_backdrop::Copy{};
   }
-  if (!st->frosted.rgb) st->frosted.rgb = static_cast<uint8_t*>(lv_malloc(bytes));
+  if (!g_frosted.rgb) g_frosted.rgb = static_cast<uint8_t*>(lv_malloc(bytes));
   uint8_t* scratch = static_cast<uint8_t*>(lv_malloc(bytes));
   uint32_t* sums = static_cast<uint32_t*>(lv_malloc(static_cast<size_t>(sw) * 3 * sizeof(uint32_t)));
-  if (!st->frosted.rgb || !scratch || !sums) {
+  if (!g_frosted.rgb || !scratch || !sums) {
     if (scratch) lv_free(scratch);
     if (sums) lv_free(sums);
-    g_backdrop.copy = frosted_backdrop::Copy{};
-    return;
+    return false;
   }
   const uint32_t started = millis();
   frosted_backdrop::shrink_and_blur(reinterpret_cast<const uint16_t*>(picture->data), w, h,
                                     static_cast<int>(picture->header.stride / sizeof(uint16_t)), swapped,
-                                    st->frosted, scratch, sums);
+                                    g_frosted, scratch, sums);
   lv_free(scratch);
   lv_free(sums);
-  st->frosted_generation = g_cache_generation;
-  g_backdrop.copy = st->frosted;
+  g_frosted_generation = g_cache_generation;
   ++g_backdrop.generation;  // the cards' kept values are stale
   Serial.printf("[Screensaver] Frosted backdrop %dx%d in %u ms\n", sw, sh,
                 static_cast<unsigned>(millis() - started));
+  return true;
+}
+
+bool blurred_already(const lv_image_dsc_t* picture) {
+  return g_frosted.rgb && picture && picture == g_cache_dsc && g_frosted_generation == g_cache_generation;
+}
+
+void update_frosted_backdrop(ScreensaverState* st, const lv_image_dsc_t* picture) {
+  g_backdrop.picture = st->image;
+  // Opaque tiles show nothing of it (refresh_live_background_and_clock makes
+  // it when that changes).
+  if (screensaverConfig.get().tile_opacity >= LV_OPA_COVER) {
+    g_backdrop.copy = frosted_backdrop::Copy{};
+    return;
+  }
+  if (blurred_already(picture)) {
+    // An opening that found its copy: the last overlay cleared the backdrop.
+    if (g_backdrop.copy.rgb != g_frosted.rgb) {
+      Serial.printf("[Screensaver] Frosted backdrop %dx%d kept\n", g_frosted.w, g_frosted.h);
+    }
+    g_backdrop.copy = g_frosted;
+    return;
+  }
+  g_backdrop.copy = blur_picture(picture) ? g_frosted : frosted_backdrop::Copy{};
+}
+
+// The overlay goes and its cards with it. The blurred copy stays for the
+// next opening (g_frosted); a screensaver opened meanwhile already shows its
+// own picture and keeps the backdrop.
+void detach_frosted_backdrop(const ScreensaverState* st) {
+  if (g_backdrop.picture == st->image) g_backdrop = frosted_backdrop::Backdrop{};
 }
 #endif
 
@@ -2049,6 +2101,9 @@ void refresh_live_background_and_clock(ScreensaverState* st,
   // A new tile opacity rebuilds the cards: their circles and controls are a
   // veil only on see-through cards (build_slot_tile).
   if (st->built_opacity != screensaverConfig.get().tile_opacity) {
+#if defined(HOMETILES_FROSTED_TILES)
+    if (!lv_obj_has_flag(st->image, LV_OBJ_FLAG_HIDDEN)) update_frosted_backdrop(st, g_cache_dsc);
+#endif
     rebuild_slot_grid(st);
     refresh_slot_values(st);
   }
@@ -2287,11 +2342,25 @@ void on_global_overlay_delete(lv_event_t* e) {
   // screensaver opened meanwhile keeps its own.
   if (!g_state) release_spare_slot();
 #if defined(HOMETILES_FROSTED_TILES)
-  if (g_backdrop.copy.rgb == st->frosted.rgb) g_backdrop = frosted_backdrop::Backdrop{};
-  if (st->frosted.rgb) lv_free(st->frosted.rgb);
-  st->frosted = frosted_backdrop::Copy{};
+  detach_frosted_backdrop(st);
 #endif
   delete st;
+}
+
+// The preloaded picture's blurred copy for the first opening: made on the tap
+// it took a third of the time until the screensaver was there (V2 b41: 183 of
+// 606 ms). A turn of its own, so the loop does not stand still for both.
+void preload_blur_timer_cb(lv_timer_t*) {
+#if defined(HOMETILES_FROSTED_TILES)
+  if (!g_state && screensaverConfig.get().tile_opacity < LV_OPA_COVER && !blurred_already(g_cache_dsc)) {
+    blur_picture(g_cache_dsc);
+  }
+#endif
+}
+
+void blur_after_preload() {
+  lv_timer_t* timer = lv_timer_create(preload_blur_timer_cb, 500, nullptr);
+  if (timer) lv_timer_set_repeat_count(timer, 1);
 }
 
 void global_preload_timer_cb(lv_timer_t*) {
@@ -2305,12 +2374,14 @@ void global_preload_timer_cb(lv_timer_t*) {
         ha_picture_source(source, picture) && picture) {
       get_or_decode_cached(source, grid_layout::screen_w(), grid_layout::screen_h(),
                            nullptr, picture);
+      blur_after_preload();
     }
     return;
   }
   if (!g_preload_wallpaper.file_name.length()) return;
   get_or_decode_cached(g_preload_wallpaper,
                        grid_layout::screen_w(), grid_layout::screen_h());
+  blur_after_preload();
 }
 
 void schedule_preload(uint32_t delay_ms) {
@@ -2342,25 +2413,33 @@ void sync_live_picture() {
 
 }  // namespace
 
+uint16_t* image_screensaver_decode_software(const uint8_t* data, size_t len, bool native,
+                                            uint16_t& out_w, uint16_t& out_h) {
+  if (!data || len < 2) return nullptr;
+  uint16_t* pixels = sw_decode_jpeg(data, len, out_w, out_h);
+  for (uint32_t y = 0; pixels && native && y < out_h; ++y) {
+    wallpaper_cover::swap_row(pixels + static_cast<size_t>(y) * out_w, out_w);
+  }
+  return pixels;
+}
+
 uint16_t* image_screensaver_decode_picture(const uint8_t* data, size_t len, uint16_t want_w,
                                            uint16_t want_h, uint16_t& out_w, uint16_t& out_h) {
   if (!data || len < 2) return nullptr;
+  // Decoded beside the display when it came (bridge_images.h).
+  if (uint16_t* ready = bridge_images::takePixels(data, true, out_w, out_h)) return ready;
   uint16_t* pixels = nullptr;
   bool native = false;
 #if defined(CONFIG_IDF_TARGET_ESP32P4) && SOC_JPEG_DECODE_SUPPORTED
   // Asked for the picture's own size, the hardware writes native order.
   pixels = hw_decode_jpeg(data, len, out_w, out_h, native, want_w, want_h);
-#endif
-  if (!pixels) {
-    native = false;
-    pixels = sw_decode_jpeg(data, len, out_w, out_h);
-  }
   if (pixels && !native) {
     for (uint32_t y = 0; y < out_h; ++y) {
       wallpaper_cover::swap_row(pixels + static_cast<size_t>(y) * out_w, out_w);
     }
   }
-  return pixels;
+#endif
+  return pixels ? pixels : image_screensaver_decode_software(data, len, true, out_w, out_h);
 }
 
 void preload_image_screensaver() {
@@ -2385,6 +2464,8 @@ void show_image_screensaver() {
   // overlay is deleted asynchronously; creating a second state during its
   // teardown is unnecessary and obscures widget/cache lifetimes.
   if (g_state || powerManager.isInSleep()) return;
+  // Its frosted cards and clock paint straight into the band under them.
+  frame_list::set_blocked(is_image_screensaver_visible);
   uiManager.lockProtectedAccess();
   const uint32_t started_ms = millis();
   Serial.printf("[Screensaver] Setup starting | idle=%u ms | dim=%u%%\n",

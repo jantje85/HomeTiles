@@ -28,7 +28,7 @@ typedef int esp_err_t;
 #define ESP_ERR_INVALID_ARG 0x102
 #define ESP_ERR_TIMEOUT 0x107
 #define ESP_ERR_INVALID_CRC 0x109
-#include "src/devices/waveshare_touch_lcd_7b/sd_read_retry.h"
+#include "src/devices/common/sd_read_retry.h"
 
 // R1 card status words: state in bits 12:9, READY_FOR_DATA bit 8.
 constexpr uint32_t kTranReady = (4u << 9) | (1u << 8);
@@ -109,7 +109,7 @@ for (const p of crow) assert.match(p.elfFlags, /-Wl,--wrap=sdmmc_read_sectors\b/
 for (const p of all.filter((p) => p.define !== 'DEVICE_ELECROW_CROWPANEL_P4_10_1')) {
   assert.doesNotMatch(p.elfFlags, /sdmmc_read_sectors/, `${p.define} keeps the stock reads`);
 }
-const wrap = read('src/devices/waveshare_touch_lcd_7b/sd_read_retry.cpp');
+const wrap = read('src/devices/common/sd_read_retry.cpp');
 assert.match(wrap, /#if defined\(DEVICE_ELECROW_CROWPANEL_P4_10_1\)/);
 assert.match(wrap, /__wrap_sdmmc_read_sectors\(/);
 assert.match(wrap, /__real_sdmmc_read_sectors\(/);

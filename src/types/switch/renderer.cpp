@@ -1,4 +1,5 @@
 #include "src/ui/shared/ui_surface_style.h"
+#include "src/ui/shared/time_window.h"
 #include "src/types/switch/renderer.h"
 #include "src/types/switch/layout.h"
 #include "src/types/climate/layout.h"
@@ -94,7 +95,7 @@ void start_hold() {
 // only).
 bool held_value(const SwitchBarView* view, uint8_t& value, bool& level) {
   if (!view || !g_drag.data || g_drag.data->view != view) return false;
-  if (!g_drag.dragging && static_cast<int32_t>(g_drag.block_until - millis()) <= 0) return false;
+  if (!g_drag.dragging && !time_window::active(g_drag.block_until, millis(), kRemoteBlockMs)) return false;
   value = g_drag.value;
   level = g_drag.hold_level;
   return true;
@@ -327,7 +328,7 @@ void bar_draw_cb(lv_event_t* e) {
   if (view->bar_kind == static_cast<uint8_t>(Bar::Dimmer)) {
     // The handle line: the card's color (tone_color::notch_on).
     const lv_color_t notch = lv_color_hex(tone_color::notch_on(accent_rgb, lv_color_to_u32(card) & 0xFFFFFF));
-    level_bar::draw_fill(layer, view->bar, view->level, view->bar_base, accent, notch, view->upright);
+    level_bar::draw_fill(layer, view->bar, view->level, view->bar_base, accent, notch, view->upright, view->finger);
     return;
   }
 
@@ -425,7 +426,13 @@ void dimmer_event(SwitchEventData* data, lv_event_code_t code) {
   const uint8_t value = level_at(view, point);
   const bool changed = value != g_drag.value || code == LV_EVENT_PRESSED;
   g_drag.value = value;
+  const uint8_t old_level = view->level;
+  const int16_t old_finger = view->finger;
+  view->finger = static_cast<int16_t>(level_bar::along(view->bar, point, view->upright));
   if (changed) show_local_level(data, value);
+  if (view->finger != old_finger) {
+    level_bar::invalidate_change(view->bar, view->bar_base, old_level, view->level, view->upright, old_finger, view->finger);
+  }
   if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
     start_hold();
     // Keep the tile state, other duplicates and an open popup in step, like
@@ -768,8 +775,8 @@ lv_obj_t* render_switch_tile(lv_obj_t* parent, int col, int row, const Tile& til
     view->bar_kind = static_cast<uint8_t>(switch_layout::bar_for(layout, compact, light));
 
     // The shared header (tile_header.h): one row high, title and state
-    // left-aligned beside the corner disc; from 1.5 rows the Sensor tile's
-    // title top right and the state centered between the disc and the bar.
+    // left-aligned beside the corner disc; from 1.5 rows the title alone
+    // beside the disc and the state centered between the disc and the bar.
     if (icon_lbl) {
       lv_obj_align(icon_lbl, LV_ALIGN_TOP_LEFT, tile_layout::scale_480(-8), tile_layout::scale_480(-8));
     }
@@ -848,12 +855,13 @@ lv_obj_t* render_switch_tile(lv_obj_t* parent, int col, int row, const Tile& til
             const ui_theme::SurfaceScope screen =
                 tile_screen::scope(static_cast<lv_obj_t*>(lv_event_get_current_target(e)));
             LightPopupInit init = build_light_popup_init(data);
-            // For now the popup keeps the global tile color and does not follow
-            // the tile: following a light color dragged in the popup restyled it
-            // on every step (tile_icon_source::forget_popup_source). Icon and
-            // circle still match the tile.
+            // The popup inherits the tile background, including a rules tint,
+            // and follows it while open. A color that changes under a finger (a
+            // light dragged in the popup) waits for the release, so no drag
+            // step restyles the popup (tile_icon_source follow_open_popup).
             init.bg_color = tileDefaultBgColor();
-            tile_icon_source::forget_popup_source(static_cast<lv_obj_t*>(lv_event_get_current_target(e)));
+            init.bg_color = tile_icon_source::popup_background(
+                static_cast<lv_obj_t*>(lv_event_get_current_target(e)), init.bg_color);
             finish_press_before_popup(e);
             show_light_popup(init);
           },

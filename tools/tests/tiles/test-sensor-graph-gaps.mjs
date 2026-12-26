@@ -149,7 +149,7 @@ const fn = (source, name) => {
   assert.ok(found, name);
   return found.source;
 };
-const apply = fn(renderer, 'apply_tile_graph_history');
+const apply = fn(renderer, 'fill_tile_graphs');
 assert.match(apply, /graph_gaps::fill\(values, [a-z_]+, sensor_look::leaves_gaps\(tile\.sensor_display_mode\)\);/,
   'the tile fills by its mode');
 assert.match(apply, /sensor_look::graph_today\(tile\.sensor_display_mode\)/, 'both Today modes lie on the day');
@@ -196,20 +196,24 @@ assert.match(read('src/web/admin/tiles/layout.js'),
 
 // Texts in all 8 languages, after the Energy tile's Daylight.
 const i18nH = read('src/core/i18n/i18n.h');
-assert.match(i18nH, /const char\* energy_bars_daylight;(?:\s*\/\/[^\n]*)*\s*const char\* sensor_graph_no_value;\s*const char\* sensor_graph_join;\s*const char\* sensor_graph_gap;\s*\};/);
+assert.match(i18nH, /const char\* energy_bars_daylight;(?:\s*\/\/[^\n]*)*\s*const char\* sensor_graph_no_value;\s*const char\* sensor_graph_join;\s*const char\* sensor_graph_gap;/);
 const i18n = read('src/core/i18n/i18n.cpp');
 const expected = {
   De: ['Ohne Wert', 'Verbinden', 'Lücke'], En: ['No value', 'Join', 'Gap'],
   Fr: ['Sans valeur', 'Relier', 'Trou'], Pl: ['Brak wartości', 'Połącz', 'Przerwa'],
   Cs: ['Bez hodnoty', 'Spojit', 'Mezera'], Es: ['Sin valor', 'Unir', 'Hueco'],
   Sk: ['Bez hodnoty', 'Spojiť', 'Medzera'], Ru: ['Нет значения', 'Соединить', 'Разрыв'],
+  It: ['Senza valore', 'Unisci', 'Vuoto'],
 };
 for (const [lang, words] of Object.entries(expected)) {
   const start = i18n.indexOf(`static const Strings kStrings${lang} = {`);
   assert.ok(start >= 0, lang);
   const table = i18n.slice(start, i18n.indexOf('\n};', start));
   const texts = [...table.matchAll(/^\s*"((?:[^"\\]|\\.)*)",\s*$/gm)].map((m) => m[1]);
-  assert.deepEqual(texts.slice(-3), words, `${lang}: the gap texts last`);
+  // The last of this fork's texts; upstream's 40 newer ones follow (v0.9.12).
+  const at = texts.indexOf(words[0]);
+  assert.deepEqual(texts.slice(at, at + 3), words, `${lang}: the gap texts in order`);
+  assert.equal(texts.length - at - 3, 40, `${lang}: before upstream's newer texts`);
 }
 
 console.log('Sensor graph gaps: Gap keeps hours without a value empty, Join fills as before');

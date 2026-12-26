@@ -70,6 +70,29 @@ const picker = readRepoFile('src/web/admin/tiles/entity-picker.js');
 const remote = new Set([...picker.slice(picker.indexOf('const ENTITY_REMOTE_LISTS'), picker.indexOf(']);', picker.indexOf('const ENTITY_REMOTE_LISTS'))).matchAll(/'([a-z_]+)'/g)].map((m) => m[1]));
 for (const [list, where] of rendered) assert.ok(remote.has(list), `${list} (${where}) is searched in the browser`);
 
+// Picker fields outside the tile types (an icon color's source entity, a
+// message rule's entity) search through the Bridge too: the rule's field
+// listed only the panel's released entities (user 2026-12-09), the Audio
+// page's media players (user 2026-12-12). Every list name written into the
+// page is one the browser and the panel ask for.
+const pageLists = new Map();
+for (const file of ['src/web/server/render/tile_icon_colors_html.cpp', 'src/web/server/render/web_admin_html.cpp']) {
+  for (const field of readRepoFile(file).matchAll(/data-entity-picker="([a-z_]+)"/g)) pageLists.set(field[1], file);
+}
+assert.deepEqual([...pageLists.keys()].sort(), ['any', 'icon_sources', 'media']);
+for (const [list, where] of pageLists) {
+  assert.ok(remote.has(list), `${list} (${where}) is searched in the browser`);
+  const known = search.split('\n').find((line) => line.includes('return haBridgeConfig.supportsSearchOnlyLists();')) || '';
+  // A search-only list, or a tile type's own (the Audio page's "media").
+  const tileList = new RegExp(`\\{"${list}", TILE_[A-Z_]+\\}`).test(search);
+  assert.ok(known.includes(`list == "${list}"`) || tileList,
+    `${list} (${where}) is a list the panel asks the Bridge for`);
+}
+assert.match(readRepoFile('src/network/bridge/ha_bridge_config.h'),
+  /bool supportsSearchOnlyLists\(\) const \{ return entity_search_ >= 8; \}/);
+assert.match(readRepoFile('src/web/server/render/web_admin_html.cpp'),
+  /id="notifyRuleEntity" data-entity-picker="any">/, 'a message rule takes every entity');
+
 // The Scene tile: its target, stored and read through one rule.
 const config = readRepoFile('src/tiles/config/tile_config.h');
 assert.match(config, /static inline const String& sceneTarget\(const Tile& tile\) \{\s*return sceneTargetIsEntityId\(tile\.sensor_entity\) \? tile\.sensor_entity : tile\.scene_alias;/);

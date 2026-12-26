@@ -1,3 +1,4 @@
+#include "src/ui/shared/drag_frames.h"
 #include "src/ui/popups/popup_shell.h"
 #include "src/ui/popups/popup_open.h"
 #include "src/ui/navigation/view_navigation.h"
@@ -19,6 +20,7 @@
 #include "src/ui/popups/media/media_popup.h"
 #include "src/ui/popups/popup_layout.h"
 #include "src/ui/popups/popup_nav_style.h"
+#include "src/ui/shared/time_window.h"
 #include "src/ui/popups/popup_surface.h"
 #include "src/ui/popups/sensor/sensor_popup.h"
 #include "src/ui/popups/weather/weather_popup.h"
@@ -47,6 +49,9 @@ struct CoverSliderView {
   lv_obj_t* handle_dash = nullptr;
   bool fill_active = false;
   int16_t fill_center_y = -1;
+  // Where the finger put the handle line in the track, -1 without
+  // (slider_center_y).
+  int16_t finger_y = -1;
 };
 
 struct CoverPopupContext {
@@ -336,12 +341,24 @@ uint8_t slider_value_from_point(lv_obj_t* track, const lv_point_t& point) {
   return static_cast<uint8_t>(value);
 }
 
+// The handle line's middle for a value: where the finger put it as long as
+// that place reads as the value, so it goes with the finger instead of from
+// percent to percent (user 2026-12-23).
+int slider_center_y(const CoverSliderView& view, uint8_t value) {
+  if (view.finger_y >= kVerticalSliderRadius && view.finger_y <= kVerticalSliderHeight - kVerticalSliderRadius) {
+    lv_area_t area;
+    lv_obj_get_coords(view.track, &area);
+    if (slider_value_from_point(view.track, {area.x1, area.y1 + view.finger_y}) == value) return view.finger_y;
+  }
+  return slider_center_y_for_value(value);
+}
+
 void update_position_fill(CoverPopupContext* ctx) {
   if (!ctx || !ctx->position_slider.track) return;
   CoverSliderView& view = ctx->position_slider;
   const bool active = ctx->state.has_position;
   const int center_y = active
-                           ? slider_center_y_for_value(ctx->state.position)
+                           ? slider_center_y(view, ctx->state.position)
                            : -1;
   if (view.fill_active == active && view.fill_center_y == center_y) return;
   const bool old_active = view.fill_active;
@@ -381,7 +398,7 @@ void update_tilt_handle(CoverPopupContext* ctx) {
   const uint8_t value = ctx->state.has_tilt_position
                             ? ctx->state.tilt_position
                             : 50;
-  const int center_y = slider_center_y_for_value(value);
+  const int center_y = slider_center_y(ctx->tilt_slider, value);
   lv_obj_set_pos(ctx->tilt_slider.handle, 0,
                  center_y - kVerticalSliderRadius);
 }
@@ -646,8 +663,8 @@ void apply_init(CoverPopupContext* ctx, const CoverPopupInit& init) {
 bool remote_update_blocked(const CoverPopupContext* ctx) {
   if (!ctx) return false;
   if (ctx->user_dragging) return true;
-  return ctx->block_remote_until_ms != 0 &&
-         static_cast<int32_t>(millis() - ctx->block_remote_until_ms) < 0;
+  return time_window::active(ctx->block_remote_until_ms, millis(),
+                             kRemoteBlockMs);
 }
 
 void cancel_deferred_remote_apply(CoverPopupContext* ctx) {
@@ -660,6 +677,7 @@ void cancel_deferred_remote_apply(CoverPopupContext* ctx) {
 }
 
 void remote_apply_timer_cb(lv_timer_t* timer) {
+  const ui_theme::SurfaceScope popup_scope = popup_surface::scope();
   CoverPopupContext* ctx =
       static_cast<CoverPopupContext*>(lv_timer_get_user_data(timer));
   if (!ctx) {
@@ -731,6 +749,7 @@ void publish_channel_value(CoverPopupContext* ctx, CoverChannel channel) {
 }
 
 void on_preset(lv_event_t* event) {
+  const ui_theme::SurfaceScope popup_scope = popup_surface::scope();
   if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
   CoverPopupContext* ctx = static_cast<CoverPopupContext*>(
       lv_event_get_user_data(event));
@@ -767,6 +786,7 @@ void on_preset(lv_event_t* event) {
 }
 
 void on_action(lv_event_t* event) {
+  const ui_theme::SurfaceScope popup_scope = popup_surface::scope();
   if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
   CoverPopupContext* ctx = static_cast<CoverPopupContext*>(
       lv_event_get_user_data(event));
@@ -797,7 +817,14 @@ void apply_slider_point(CoverPopupContext* ctx, CoverChannel channel,
   const uint8_t value = slider_value_from_point(view->track, point);
   const bool had_value = channel_has_value(ctx, channel);
   const uint8_t old_value = channel_value(ctx, channel);
-  if (had_value && old_value == value) return;
+  lv_area_t track_area;
+  lv_obj_get_coords(view->track, &track_area);
+  view->finger_y = static_cast<int16_t>(LV_CLAMP(-1, point.y - track_area.y1, INT16_MAX));
+  if (had_value && old_value == value) {
+    if (channel == CoverChannel::Position) update_position_fill(ctx);
+    else update_tilt_handle(ctx);
+    return;
+  }
   set_channel_value(ctx, channel, value);
   update_top_value(ctx);
   if (channel == CoverChannel::Position) {
@@ -831,6 +858,7 @@ void commit_slider(CoverPopupContext* ctx, CoverChannel channel) {
 }
 
 void on_slider_track(lv_event_t* event) {
+  const ui_theme::SurfaceScope popup_scope = popup_surface::scope();
   CoverPopupContext* ctx = static_cast<CoverPopupContext*>(
       lv_event_get_user_data(event));
   if (!ctx || ctx->suppress_events) return;
@@ -866,6 +894,7 @@ void on_slider_track(lv_event_t* event) {
 }
 
 void on_position_slider_draw(lv_event_t* event) {
+  const ui_theme::SurfaceScope popup_scope = popup_surface::scope();
   if (lv_event_get_code(event) != LV_EVENT_DRAW_MAIN) return;
   CoverPopupContext* ctx = static_cast<CoverPopupContext*>(
       lv_event_get_user_data(event));
@@ -957,6 +986,7 @@ void create_tilt_gap_mask(lv_obj_t* track, uint32_t card_color) {
 }
 
 void on_mode(lv_event_t* event) {
+  const ui_theme::SurfaceScope popup_scope = popup_surface::scope();
   if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
   CoverPopupContext* ctx = static_cast<CoverPopupContext*>(
       lv_event_get_user_data(event));
@@ -1198,6 +1228,7 @@ void apply_card_color(CoverPopupContext* ctx, uint32_t bg_color) {
 }  // namespace
 
 static void finish_cover_popup_open(const CoverPopupInit& init) {
+  const ui_theme::SurfaceScope popup_scope = popup_surface::scope();
   if (!g_ctx) return;
   apply_init(g_ctx, init);
 }
@@ -1205,7 +1236,7 @@ static void finish_cover_popup_open(const CoverPopupInit& init) {
 // While open, the popup follows its tile's current background (a rules tint
 // that changes with the entity state); tile_icon_source calls this.
 void cover_popup_follow_tile_color(uint32_t color) {
-  const ui_theme::SurfaceScope popup_scope = popup_surface::theme_scope();
+  const ui_theme::SurfaceScope popup_scope = popup_surface::scope();
   CoverPopupContext* ctx = g_ctx;
   if (!ctx || !ctx->card || lv_obj_has_flag(ctx->card, LV_OBJ_FLAG_HIDDEN)) return;
   apply_card_color(ctx, color);
@@ -1228,7 +1259,7 @@ static void prepare_cover_popup_open(const CoverPopupInit& init) {
 }
 
 void show_cover_popup(const CoverPopupInit& init) {
-  const ui_theme::SurfaceScope popup_scope = popup_surface::theme_scope();
+  const ui_theme::SurfaceScope popup_scope = popup_surface::scope();
   hide_pin_popup();
   if (!init.entity_id.length()) return;
   hide_light_popup();
@@ -1367,6 +1398,8 @@ void show_cover_popup(const CoverPopupInit& init) {
   lv_obj_add_event_cb(ctx->tilt_close_button, on_action,
                       LV_EVENT_CLICKED, ctx);
   lv_obj_add_event_cb(ctx->stop_button, on_action, LV_EVENT_CLICKED, ctx);
+  drag_frames::attach(ctx->position_slider.track);
+  drag_frames::attach(ctx->tilt_slider.track);
   for (lv_event_code_t code : {LV_EVENT_PRESSED, LV_EVENT_PRESSING,
                                LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST}) {
     lv_obj_add_event_cb(ctx->position_slider.track, on_slider_track,
@@ -1395,7 +1428,7 @@ void show_cover_popup(const CoverPopupInit& init) {
 }
 
 void update_cover_popup(const CoverPopupInit& init) {
-  const ui_theme::SurfaceScope popup_scope = popup_surface::theme_scope();
+  const ui_theme::SurfaceScope popup_scope = popup_surface::scope();
   if (!g_ctx || !g_ctx->card || !g_ctx->overlay) return;
   if (lv_obj_has_flag(g_ctx->card, LV_OBJ_FLAG_HIDDEN)) return;
   if (!g_ctx->entity_id.equalsIgnoreCase(init.entity_id)) return;

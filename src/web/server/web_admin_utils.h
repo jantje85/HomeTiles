@@ -16,6 +16,31 @@ struct SceneOption {
 // Safely copy a String to a char buffer with null termination
 void copyToBuffer(char* dest, size_t max_len, const String& value);
 
+// Collects escaped text and hands it to `out` in parts: a String grows and
+// copies with every single character added to it, and a folder's page is
+// 240 KB of them, twice.
+class EscapedText {
+ public:
+  explicit EscapedText(String& out) : out_(out) {}
+  ~EscapedText() { flush(); }
+  void add(char c) {
+    if (used_ == sizeof(part_)) flush();
+    part_[used_++] = c;
+  }
+  void add(const char* text, size_t length) {
+    while (length--) add(*text++);
+  }
+
+ private:
+  void flush() {
+    if (used_) out_.concat(part_, static_cast<unsigned int>(used_));
+    used_ = 0;
+  }
+  String& out_;
+  char part_[256];
+  size_t used_ = 0;
+};
+
 // Append HTML-escaped version of value to out
 void appendHtmlEscaped(String& out, const String& value);
 void appendTileTitleHtml(String& out, const String& value);
@@ -51,13 +76,30 @@ String normalizeSceneSelection(const String& selection,
 // Lookup key-value pair in text (key=value format, one per line)
 String lookupKeyValue(const String& text, const String& key);
 
-// Send larger WebUI payloads in small TCP chunks. This is gentler on ESP32-P4
-// SDIO/esp-hosted WiFi than one large server.send() call.
+// Bytes of a large Web Admin response written to the socket at a time, with
+// a 2 ms pause after each write. Until b688 this was 512 bytes, which capped
+// every response at 256 KB/s whatever the network could take: the page (about
+// 600 KB) held the loop for 2.3 s and a folder (about 240 KB) for 0.9 s on a
+// V2 whose link had to wait 32 ms in all. The same link carries the built-in
+// camera's upload in 8 KB writes. WebSendPacer below slows a response down
+// when the network cannot keep up.
+constexpr size_t kWebSendPieceBytes = 4096;
+
+// Send larger WebUI payloads in pieces instead of one large server.send()
+// call. The length goes into the header, so every piece is one socket write
+// straight from the body.
 void sendChunkedResponse(WebServer& server,
                          int code,
                          const char* content_type,
                          const String& body,
-                         size_t chunk_size = 512);
+                         size_t chunk_size = kWebSendPieceBytes);
+
+// The same for the Web Admin's large answers: the body leaves beside the
+// display (web_background_send.h), the loop goes on at once. Written here
+// like above when there is no room for it.
+void sendBesideDisplay(WebServer& server, int code, const char* content_type, String&& body);
+// A file in flash, its headers already set with sendHeader().
+void sendFlashBesideDisplay(WebServer& server, const char* content_type, const uint8_t* data, size_t size);
 
 // lwIP keeps a socket's unsent and unacknowledged data in internal RAM, up to
 // 64 KB per socket (CONFIG_LWIP_TCP_SND_BUF_DEFAULT; the Arduino libraries do
@@ -70,14 +112,26 @@ void sendChunkedResponse(WebServer& server,
 class WebSendPacer {
  public:
   static constexpr uint32_t kInFlightBytes = 24U * 1024U;
+  // The slowest a response is paced: the 512 bytes every 2 ms every response
+  // was held to until b688. A network slower than that got 2 s on top to
+  // drain, and still gets exactly that.
+  static constexpr uint32_t kSlowestBytesPerMs = 256;
   WebSendPacer();
   ~WebSendPacer();
-  void wait();
+  // sent_bytes: how much of the response is written so far.
+  void wait(size_t sent_bytes);
+  // Milliseconds paced responses took to send since the last call: the slow
+  // request log splits a request into building its answer and sending it.
+  static uint32_t takeSendMs();
+  // The same for reading a folder's tiles from storage.
+  static void addStorageMs(uint32_t ms);
+  static uint32_t takeStorageMs();
 
  private:
   uint32_t start_free_;
   uint32_t lowest_free_;
   uint32_t waited_ms_ = 0;
+  uint32_t started_ms_;
 };
 
 #endif // WEB_ADMIN_UTILS_H

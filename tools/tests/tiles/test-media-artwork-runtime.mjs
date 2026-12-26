@@ -5,6 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {cppFunctionDefinitions} from '../../lib/cpp-source.mjs';
 import {lvglHost} from '../../lib/lvgl-host.mjs';
+import {bridgeCoverEdgeHost, mediaTileExtrasHost} from '../../lib/media-tile-host.mjs';
 import {ruleIconSource} from '../../lib/rule-icon-source.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -14,6 +15,11 @@ const fn = name => {
   const matches = cppFunctionDefinitions(runtime).filter(f => f.name === name);
   assert(matches.length, name); return matches.map(f => f.source).join('\n');
 };
+// A shown tile's new cover is drawn in the hidden frame on the S3 RGB panels:
+// every place that sets the cover asks for it first (S3 b746: bands on the tile).
+assert.equal(runtime.split('draw_cover_frame_hidden(widgets.cover_image);').length - 1, 3);
+assert.ok(fn('draw_cover_frame_hidden').includes('if (!cover_image || !lv_obj_is_visible(cover_image)) return;') &&
+  fn('draw_cover_frame_hidden').includes('if (DeviceImpl::displayBeginAtomicFrame("media-cover")) hidden_ui_frame_redraw_all();'));
 const host = await lvglHost(root);
 if (!host) { console.log('SKIP: Media artwork regression needs LVGL and a C++ compiler'); process.exit(0); }
 const out = path.join(root, 'build/tests/media-artwork-runtime'); fs.mkdirSync(out, {recursive: true});
@@ -32,6 +38,8 @@ const cpp = String.raw`
 #include "src/types/media/update_schedule.h"
 #include "src/types/media/cover_geometry.h"
 #include "src/types/media/cover_color.h"
+#include "src/types/media/controls.h"
+#include "src/types/media/artwork_box_average.h"
 extern "C" { LV_FONT_DECLARE(ui_font_12);LV_FONT_DECLARE(ui_font_14);LV_FONT_DECLARE(ui_font_16);LV_FONT_DECLARE(ui_font_20);LV_FONT_DECLARE(ui_font_24);LV_FONT_DECLARE(ui_font_28);LV_FONT_DECLARE(ui_font_32);LV_FONT_DECLARE(ui_font_40); }
 ${read('src/tiles/runtime/tile_renderer_fonts.h').replace(/^#include.*$/gm,'').replace('#pragma once','')}
 class String : public std::string {public:
@@ -75,11 +83,13 @@ ${fn('find_decoded_media_cover_sibling')}
 // "From cover": every cover change reports its color to the card.
 namespace tile_icon_source{int cover_reports=0;void set_cover_color(lv_obj_t*,bool,uint32_t){++cover_reports;}}
 ${fn('report_media_cover_color')}
+${fn('draw_cover_frame_hidden')}
 ${fn('set_media_cover_visible')}
 ${fn('media_cover_has_hidden_ancestor')}
 // Only decoding/network I/O are injected. Use actual layout and the exact
 // profile's HTTPS policy so state_fast/full updates expose cover flicker.
 ${read('src/types/media/tile_layout.h').replace(/^#include.*$/gm,'').replace('#pragma once','')}
+${bridgeCoverEdgeHost()}
 ${read('src/types/media/content_layout.cpp').replace(/^#include.*$/gm,'')}
 uint32_t fnv1a_hash(const char*s){uint32_t h=2166136261u;while(*s){h^=uint8_t(*s++);h*=16777619u;}return h;}
 lv_image_dsc_t* source_image(int w=240,int h=240,int stride=0){if(!stride)stride=w*2;auto*d=static_cast<lv_image_dsc_t*>(tracked_malloc(sizeof(lv_image_dsc_t)));assert(d);*d={};d->header.magic=LV_IMAGE_HEADER_MAGIC;d->header.cf=LV_COLOR_FORMAT_RGB565_SWAPPED;d->header.w=w;d->header.h=h;d->header.stride=stride;d->data_size=stride*h;d->data=static_cast<uint8_t*>(heap_caps_malloc(d->data_size,3));assert(d->data);for(int y=0;y<h;++y)for(int x=0;x<w;++x){uint16_t v=y*w+x;memcpy(const_cast<uint8_t*>(d->data)+y*stride+2*x,&v,2);}return d;}
@@ -110,7 +120,7 @@ void update_media_popup_cover(const char*,const lv_image_dsc_t*d,uint32_t){popup
 void media_popup_note_state(const String&,const char*){}
 ${fn('process_media_cover_results')}
 ${['extract_json_string_field_cstr','extract_json_number_field_cstr','extract_json_bool_field_cstr','decode_basic_json_escapes','media_first_non_empty','media_text_same','sanitize_media_display_text','set_label_text_if_changed','set_label_long_mode_if_changed','restart_visible_media_text_scroll','media_icon_for_state'].map(fn).join('\n')}
-String media_empty_title_label(const String&){return "No playback";}String getMdiChar(const String&s){return s;}
+String media_empty_title_label(const String&){return "No playback";}namespace media_state_label{const char*text(const String&s){static String last;last=s;return last.c_str();}}String getMdiChar(const String&s){return s;}
 int popup_refreshes=0;
 void update_media_popup_from_widgets(GridType,uint8_t,MediaTileWidgets&,const String& =String()){++popup_refreshes;}
 // The Bridge's pictures (bridge_images.h) and the link switch.
@@ -130,6 +140,7 @@ using TileType=int;constexpr int TILE_MEDIA=7;struct Tile{TileType type=TILE_MED
 const Tile* tile_renderer_get_tile_config(GridType,uint8_t){return &test_tile;}String media_tile_icon_name(const Tile&){return "speaker";}
 #include "src/tiles/config/tile_icon_colors.h"
 ${ruleIconSource(root)}
+${mediaTileExtrasHost(root)}
 ${fn('update_media_tile_state')}
 ${runtime.match(/struct MediaUpdate \{[\s\S]*?\n};/)[0]}
 constexpr int MEDIA_QUEUE_SIZE=24;MediaUpdate g_media_queue[24];uint8_t g_media_head=0,g_media_tail=0;
@@ -149,6 +160,12 @@ int main(){
  source->data_size=1;assert(!make_media_tile_cover_dsc(source,2));source->data_size=80;
  assert(std::equal(original.begin(),original.end(),source->data));free_media_cover_dsc(source);
  auto*portrait=source_image(120,240);thumb=make_media_tile_cover_dsc(portrait,80);assert(thumb&&thumb->header.w==40&&thumb->header.h==80);free_media_cover_dsc(thumb);free_media_cover_dsc(portrait);
+ // The popup's cover from a larger picture: its centred square, every pixel the rounded mean of its box.
+ {auto*wide=source_image(12,7,30);auto*cover=make_media_popup_cover_dsc(wide,3);assert(cover&&cover->header.w==3&&cover->header.h==3&&cover->header.stride==6&&cover->header.cf==LV_COLOR_FORMAT_RGB565_SWAPPED);
+  for(int y=0;y<3;++y)for(int x=0;x<3;++x){const int y0=y*7/3,y1=(y+1)*7/3,x0=x*7/3,x1=(x+1)*7/3;uint32_t r=0,g=0,b=0;
+   for(int sy=y0;sy<y1;++sy)for(int sx=x0;sx<x1;++sx){const uint8_t*at=wide->data+sy*30+(sx+2)*2;const uint32_t v=(at[0]<<8)|at[1];r+=v>>11;g+=(v>>5)&63;b+=v&31;}
+   const uint32_t n=(y1-y0)*(x1-x0);const uint32_t want=(((r+n/2)/n)<<11)|(((g+n/2)/n)<<5)|((b+n/2)/n);const uint8_t*got=cover->data+y*6+x*2;assert(uint32_t((got[0]<<8)|got[1])==want);}
+  free_media_cover_dsc(cover);free_media_cover_dsc(wide);}
  assert(update_media_cover_from_base64(g_tab0_media[0],"art-a"));assert(decode_count==1&&refs[0].dsc->header.w==80&&refs[0].popup_dsc->header.w==240);
  lv_obj_set_size(g_tab0_media[1].cover_clip,155,155);
  assert(update_media_cover_from_base64(g_tab0_media[1],"art-a"));assert(decode_count==1&&refs[1].dsc->header.w==155&&refs[1].popup_dsc->header.w==240&&"Thumbnail size must use pending geometry before LVGL's next layout pass");

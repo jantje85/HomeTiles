@@ -14,8 +14,10 @@
 #include "src/ui/popups/sensor/sensor_popup.h"
 #include "src/ui/navigation/view_navigation.h"
 #include <Arduino.h>
+#include <vector>
 #include <lvgl_private.h>
 #include "src/tiles/runtime/tile_graph_box.h"
+#include "src/tiles/runtime/tile_graph_days.h"
 #include "src/tiles/runtime/tile_header.h"
 #include "src/types/climate/layout.h"
 #include "src/types/value/value_control.h"
@@ -45,6 +47,7 @@ static lv_area_t sensor_graph_box(const Tile& tile) { return tile_graph_box::box
 // (area_graph::data_key), so an unchanged graph never asks lv_chart for its
 // points (one padding lookup per point) while it redraws.
 struct SensorGraphArea {
+  lv_obj_t* chart = nullptr;
   lv_obj_t* icon = nullptr;
   uint8_t* masks = nullptr;  // the area's, then the line's
   size_t capacity = 0;
@@ -79,6 +82,62 @@ static bool ensure_capacity(T*& buffer, int32_t& capacity, int32_t count) {
   return buffer != nullptr;
 }
 
+// The pictures for the line as it is now. False: there is no room for them.
+static bool sensor_graph_pictures(SensorGraphArea* area, lv_obj_t* chart, lv_chart_series_t* series, int32_t width,
+                                  int32_t height, int32_t radius) {
+  const int32_t count = static_cast<int32_t>(lv_chart_get_point_count(chart));
+  const uint32_t key = area_graph::data_key(
+      chart, series, {static_cast<uint32_t>(width), static_cast<uint32_t>(height), static_cast<uint32_t>(radius)});
+  if (area->built && key == area->key) return true;
+  area->rows = {};
+  if (!ensure_capacity(area->tops, area->tops_capacity, width) ||
+      !ensure_capacity(area->points, area->points_capacity, count)) {
+    return false;
+  }
+  const int32_t points = area_graph::chart_points(chart, series, area->points, count);
+  area->key = key;
+  // A graph without a line yet (its day has not come) is remembered too:
+  // its rows stay empty and nothing is drawn until its values change. It
+  // asked lv_chart for all its 288 points again on every draw, in every
+  // strip of every frame (user 2026-12-06, V2 b689 log: a page's first
+  // frame took 210 ms with five empty graphs, then 146, 131 and 104 ms as
+  // their days came, 88 ms with all of them).
+  area->built = true;
+  if (!points) return true;
+  const size_t bytes = static_cast<size_t>(width) * static_cast<size_t>(height);
+  if (2 * bytes > area->capacity) {
+    if (area->masks) {
+      lv_image_cache_drop(&area->area);
+      lv_image_cache_drop(&area->line);
+    }
+    lv_free(area->masks);
+    area->masks = static_cast<uint8_t*>(lv_malloc(2 * bytes));
+    area->capacity = area->masks ? 2 * bytes : 0;
+    if (!area->masks) {
+      area->built = false;
+      return false;
+    }
+  }
+  lv_image_cache_drop(&area->area);
+  lv_image_cache_drop(&area->line);
+  const float line_width = static_cast<float>(tile_layout::scale(3));
+  area_graph::column_tops(area->points, points, area->tops, width);
+  area_graph::render_mask(area->masks, static_cast<uint32_t>(width), width, height, area->tops);
+  area_graph::line_mask(area->masks + bytes, static_cast<uint32_t>(width), width, height, area->points, points,
+                        line_width);
+  area_graph::round_bottom_corners(area->masks, static_cast<uint32_t>(width), width, height, radius);
+  area_graph::round_bottom_corners(area->masks + bytes, static_cast<uint32_t>(width), width, height, radius);
+  area->rows = area_graph::rows_used(area->points, points, height, line_width);
+  set_mask(area->area, area->masks + area->rows.area_top * width, width, height - area->rows.area_top);
+  set_mask(area->line, area->masks + bytes + area->rows.line_top * width, width, area->rows.line_rows);
+  return true;
+}
+
+// The round corners of the graph's box, as its masks take them.
+static int32_t sensor_graph_radius(lv_obj_t* frame, int32_t width, int32_t height) {
+  return std::min<int32_t>(lv_obj_get_style_radius(frame, LV_PART_MAIN), std::min(width / 2, height));
+}
+
 // Before lv_chart draws (its line is off, line width 0): the area in the
 // circle's color and the line in the icon's, two recolored images. The
 // graph's frame is a resting surface, so tile_icon_source::refresh_controls
@@ -104,48 +163,8 @@ static void sensor_graph_area_cb(lv_event_t* e) {
   lv_area_t coords;
   lv_obj_get_coords(chart, &coords);
   const int32_t width = lv_area_get_width(&coords), height = lv_area_get_height(&coords);
-  const int32_t count = static_cast<int32_t>(lv_chart_get_point_count(chart));
   if (width < 2 || height < 2) return;
-  const int32_t radius = std::min<int32_t>(lv_obj_get_style_radius(frame, LV_PART_MAIN), std::min(width / 2, height));
-  const uint32_t key = area_graph::data_key(
-      chart, series, {static_cast<uint32_t>(width), static_cast<uint32_t>(height), static_cast<uint32_t>(radius)});
-  if (!area->built || key != area->key) {
-    area->rows = {};
-    if (!ensure_capacity(area->tops, area->tops_capacity, width) ||
-        !ensure_capacity(area->points, area->points_capacity, count)) {
-      return;
-    }
-    const int32_t points = area_graph::chart_points(chart, series, area->points, count);
-    area->key = key;
-    area->built = points > 0;
-    if (!points) return;
-    const size_t bytes = static_cast<size_t>(width) * static_cast<size_t>(height);
-    if (2 * bytes > area->capacity) {
-      if (area->masks) {
-        lv_image_cache_drop(&area->area);
-        lv_image_cache_drop(&area->line);
-      }
-      lv_free(area->masks);
-      area->masks = static_cast<uint8_t*>(lv_malloc(2 * bytes));
-      area->capacity = area->masks ? 2 * bytes : 0;
-      if (!area->masks) {
-        area->built = false;
-        return;
-      }
-    }
-    lv_image_cache_drop(&area->area);
-    lv_image_cache_drop(&area->line);
-    const float line_width = static_cast<float>(tile_layout::scale(3));
-    area_graph::column_tops(area->points, points, area->tops, width);
-    area_graph::render_mask(area->masks, static_cast<uint32_t>(width), width, height, area->tops);
-    area_graph::line_mask(area->masks + bytes, static_cast<uint32_t>(width), width, height, area->points, points,
-                          line_width);
-    area_graph::round_bottom_corners(area->masks, static_cast<uint32_t>(width), width, height, radius);
-    area_graph::round_bottom_corners(area->masks + bytes, static_cast<uint32_t>(width), width, height, radius);
-    area->rows = area_graph::rows_used(area->points, points, height, line_width);
-    set_mask(area->area, area->masks + area->rows.area_top * width, width, height - area->rows.area_top);
-    set_mask(area->line, area->masks + bytes + area->rows.line_top * width, width, area->rows.line_rows);
-  }
+  if (!sensor_graph_pictures(area, chart, series, width, height, sensor_graph_radius(frame, width, height))) return;
   if (area->rows.line_rows <= 0) return;
   lv_draw_image_dsc_t image;
   lv_draw_image_dsc_init(&image);
@@ -169,9 +188,35 @@ static void sensor_graph_area_cb(lv_event_t* e) {
   lv_event_stop_processing(e);
 }
 
+// Every graph tile there is, on the shown page and the prepared ones.
+static std::vector<SensorGraphArea*> g_graphs;
+
+// A page's history comes while it is not shown, and its first frame computed
+// the pictures: a page with five graphs took 109 ms, 54 ms every time after
+// (V2 log 2026-12-23), 10 to 18 ms for each.
+bool sensor_graph_prepare_hidden() {
+  for (SensorGraphArea* area : g_graphs) {
+    lv_obj_t* chart = area->chart;
+    lv_chart_series_t* series = chart ? lv_chart_get_series_next(chart, nullptr) : nullptr;
+    lv_obj_t* frame = chart ? lv_obj_get_parent(chart) : nullptr;
+    // A shown one follows with its frame.
+    if (!series || !frame || lv_obj_is_visible(chart)) continue;
+    const int32_t width = lv_obj_get_width(chart), height = lv_obj_get_height(chart);
+    if (width < 2 || height < 2) continue;
+    const uint32_t key = area->key;
+    const bool built = area->built;
+    if (!sensor_graph_pictures(area, chart, series, width, height, sensor_graph_radius(frame, width, height))) {
+      return false;  // no memory: not again and again
+    }
+    if (!built || key != area->key) return true;
+  }
+  return false;
+}
+
 static void sensor_graph_delete_cb(lv_event_t* e) {
   auto* area = static_cast<SensorGraphArea*>(lv_event_get_user_data(e));
   if (!area) return;
+  g_graphs.erase(std::remove(g_graphs.begin(), g_graphs.end(), area), g_graphs.end());
   if (area->masks) {
     lv_image_cache_drop(&area->area);
     lv_image_cache_drop(&area->line);
@@ -186,32 +231,6 @@ static void sensor_graph_delete_cb(lv_event_t* e) {
 // (sensor_look::value_inside, lab B/G): the title alone beside the corner
 // disc, right-aligned like the Switch tile's tall title, up to two lines
 // centred on the disc.
-static lv_obj_t* create_title_head(lv_obj_t* card, const Tile& tile) {
-  if (!tile.title.length()) return nullptr;
-  const int card_w = tile_geometry::extent(tile.col, std::max(1.0f, tile.span_w), GRID_CELL_W, GRID_GAP);
-  const int inset = tile_icon_disc::inset();
-  const int icon_width =
-      FONT_MDI_ICONS ? lv_font_get_glyph_width(FONT_MDI_ICONS, tile_icon_disc::kMdiReferenceGlyph, 0) : 0;
-  const int disc = tile_icon_disc::header_diameter(icon_width);
-  const int text_x = inset + disc + 2 * inset;
-  const int pad_x = lv_obj_get_style_pad_left(card, LV_PART_MAIN);
-  const int pad_y = lv_obj_get_style_pad_top(card, LV_PART_MAIN);
-  // The right edge of the Switch tall title (tile_header.h).
-  const int right = pad_x - tile_layout::scale_480(4);
-  const lv_font_t* font = tile_layout::header_title_font();
-  lv_obj_t* title = lv_label_create(card);
-  if (!title) return nullptr;
-  set_label_style(title, lv_color_hex(ui_theme::text()), font);
-  lv_obj_set_width(title, std::max(1, card_w - text_x - right));
-  lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_RIGHT, 0);
-  // Top-aligned titles grow upwards by half a line for their second line,
-  // so one or two lines stay centred on the disc.
-  hometiles_title::tile(title, tile.title.c_str(), true);
-  lv_obj_set_pos(title, text_x - pad_x, inset + disc / 2 - lv_font_get_line_height(font) / 2 - pad_y);
-  lv_obj_clear_flag(title, LV_OBJ_FLAG_CLICKABLE);
-  return title;
-}
-
 struct SensorEventData {
   String entity_id;
   String title;
@@ -427,21 +446,11 @@ lv_obj_set_style_bg_grad_dir(card, LV_GRAD_DIR_NONE, LV_PART_MAIN | LV_STATE_PRE
   }
 
   lv_obj_t* title_label = nullptr;
-  // Right-aligned title label, shown only when a title is set. The graph
-  // tile's header (tile_header) and the looks make their own.
+  // The title beside the disc (tile_header::corner_title), shown only when a
+  // title is set. The graph tile's header (tile_header) and the looks make
+  // their own.
   if (tile.title.length() > 0 && !graph_enabled && !look_enabled) {
-    title_label = lv_label_create(card);
-    if (title_label) {
-      set_label_style(title_label, lv_color_hex(ui_theme::text()),
-                      tile_layout::header_title_font());
-      lv_label_set_long_mode(title_label, LV_LABEL_LONG_DOT);
-      lv_obj_set_width(title_label, LV_PCT(70));
-      lv_obj_set_style_text_align(title_label, LV_TEXT_ALIGN_RIGHT, 0);
-      hometiles_title::tile(title_label, tile.title.c_str(), true);
-      lv_obj_align(title_label, LV_ALIGN_TOP_RIGHT,
-                   tile_layout::scale_480(4),
-                   tile_layout::scale_480(4));
-    }
+    title_label = tile_header::corner_title(card, tile, tile.title.c_str());
   }
 
   // At half-step heights the arc and its value stay together: they share the
@@ -562,6 +571,8 @@ lv_obj_set_style_bg_grad_dir(card, LV_GRAD_DIR_NONE, LV_PART_MAIN | LV_STATE_PRE
       // Initialize with LV_CHART_POINT_NONE; history will replace it.
       lv_chart_set_all_value(chart, series, LV_CHART_POINT_NONE);
       auto* area = new SensorGraphArea();
+      area->chart = chart;
+      g_graphs.push_back(area);
       area->icon = icon_lbl;
       lv_obj_add_event_cb(chart, sensor_graph_area_cb,
                           static_cast<lv_event_code_t>(LV_EVENT_DRAW_MAIN | LV_EVENT_PREPROCESS), area);
@@ -586,7 +597,7 @@ lv_obj_set_style_bg_grad_dir(card, LV_GRAD_DIR_NONE, LV_PART_MAIN | LV_STATE_PRE
     const lv_area_t box = sensor_graph_box(tile);
     look = sensor_look_view::create(card, tile, icon_lbl, box, gauge_min, gauge_max);
     if (sensor_look::value_inside(display_mode)) {
-      title_label = create_title_head(card, tile);
+      if (tile.title.length()) title_label = tile_header::corner_title(card, tile, tile.title.c_str());
       const lv_font_t* standard = tile.span_h > 1 ? tile_layout::content_font_24() : tile_layout::content_font_20();
       const lv_font_t* font = tile_layout::value_font_for_choice(tile.sensor_value_font, standard);
       v = lv_label_create(card);
@@ -703,12 +714,15 @@ lv_obj_set_style_bg_grad_dir(card, LV_GRAD_DIR_NONE, LV_PART_MAIN | LV_STATE_PRE
       data->gaps = sensor_look::leaves_gaps(tile.sensor_display_mode);
     }
 
-    const lv_event_code_t popup_event =
-        (getTilePopupOpenMode(tile) == TILE_POPUP_OPEN_SHORT_PRESS)
-            ? LV_EVENT_SHORT_CLICKED
-            : LV_EVENT_LONG_PRESSED;
-
-    lv_obj_add_event_cb(card, sensor_popup_click_cb, popup_event, data);
+    // Never (#158): no popup on a tap or a long press; the data stays for the
+    // delete callback below.
+    const uint8_t popup_mode = getTilePopupOpenMode(tile);
+    if (popup_mode != TILE_POPUP_OPEN_NEVER) {
+      const lv_event_code_t popup_event = (popup_mode == TILE_POPUP_OPEN_SHORT_PRESS)
+                                              ? LV_EVENT_SHORT_CLICKED
+                                              : LV_EVENT_LONG_PRESSED;
+      lv_obj_add_event_cb(card, sensor_popup_click_cb, popup_event, data);
+    }
 
     lv_obj_add_event_cb(
         card,
@@ -723,6 +737,9 @@ lv_obj_set_style_bg_grad_dir(card, LV_GRAD_DIR_NONE, LV_PART_MAIN | LV_STATE_PRE
 
   // A new graph asks for its day through tile_graph_service_periodic, one
   // tile after another instead of every graph of a page at once.
+  // Its entity is noted, so its day is also asked for while its page is
+  // prepared ahead and not shown (tile_graph_days.h).
+  if (graph_enabled && tile.sensor_entity.length()) tile_graph_days::want(tile.sensor_entity.c_str(), millis());
   if (graph_enabled && tile.sensor_entity.length()) tile_graph_request_soon();
 
   return card;

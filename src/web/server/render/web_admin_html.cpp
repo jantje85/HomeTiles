@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <nvs.h>
 #include <nvs_flash.h>
+#include "src/audio/audio_out.h"
 #include "src/core/config/config_manager.h"
 #include "src/network/bridge/ha_bridge_config.h"
 #include "src/network/network_manager.h"
@@ -37,6 +38,8 @@
 #include "src/core/config/swipe_gestures.h"
 #include "src/ui/tabs/settings/settings_model.h"
 #include "src/ui/tabs/tiles/home_bar.h"
+#include "src/audio/speaker.h"
+#include "src/ui/timers/voice_timers.h"
 #include "src/video/local_camera/local_camera.h"
 #include "src/video/local_camera/local_camera_stream_contract.h"
 #include <cstring>
@@ -498,12 +501,12 @@ static void appendTileTabHTML(
 )html";
   if (!screensaver_mode) {
     // The head bar's head over the grid's top margin (home_bar.cpp): the
-    // page's circle and title, the time, and the gear (Home) or the X.
+    // page's circle and name, the time, and in a folder the way back under
+    // the name.
     // Hidden without a bar layout; the layout window shows it.
     const bool home = folder_id == 0;  // the root folder (TileConfig)
-    // Home and its pages: the dots in the middle and the gear (home_bar.cpp).
+    // Home and its pages: the dots under the name (home_bar.cpp).
     const int page = tile_layouts::page_number(folder_id);
-    const bool home_level = home || page > 0;
     const String icon = home ? normalizeMdiIconName(String(home_bar::home_icon()))
                              : normalizeMdiIconName(folder.icon_name[0] ? String(folder.icon_name) : String("folder"));
     char time_text[8];
@@ -513,20 +516,32 @@ static void appendTileTabHTML(
         configManager.getConfig().language);
     uint16_t pages[tile_layouts::kMaxPages];
     const size_t page_count = tile_layouts::pages(pages);
-    // With pages the dots' count sizes the title (admin.css .has-dots).
+    // The dots under the name from two pages on, like the panel's head
+    // (home_bar.cpp create_nav; admin.css .has-dots).
+    const bool dots = page >= 0 && page_count > 0;
     html += "<div class=\"head-bar-preview";
     // Home's own title and icon follow the head bar tab (display-borders.js).
     if (home) html += " home-head";
-    if (page >= 0) html += " has-dots\" style=\"--head-dots-n:" + String(page_count + 1);
+    if (dots) html += " has-dots\" style=\"--head-dots-n:" + String(page_count + 1);
     html += "\" aria-hidden=\"true\"><span class=\"head-disc\"><i class=\"mdi mdi-";
     appendHtmlEscaped(html, icon);
     html += "\"></i></span><span class=\"head-title\">";
     appendHtmlEscaped(html, home ? String(home_bar::home_title(tr.home)) : !folder.name[0] ? String(tr.home) : String(folder.name));
     html += "</span>";
-    if (page >= 0) {
+    if (dots) {
       html += "<span class=\"head-dots\">";
       for (int i = 0; i <= static_cast<int>(page_count); ++i) html += i == page ? "<i class=\"on\"></i>" : "<i></i>";
       html += "</span>";
+    }
+    // A folder's way back under its name, the pill with its parent's name
+    // (home_bar.cpp create_back_pill). Every folder carries it: admin.css
+    // shows it only without the dots, so a page that leaves Home's fields
+    // has it at once (page-fields.js).
+    if (!home) {
+      const FolderEntry* parent = folder.parent_id ? tileConfig.getFolder(folder.parent_id) : nullptr;
+      html += "<span class=\"head-back\"><i class=\"mdi mdi-chevron-left\"></i><b>";
+      appendHtmlEscaped(html, parent && parent->name[0] ? String(parent->name) : String(home_bar::home_title(tr.home)));
+      html += "</b></span>";
     }
     // Without the time (Global tab "Kopfleiste") its place stays empty.
     html += configManager.getConfig().head_clock ? "<span class=\"head-time\" data-hour12=\""
@@ -543,16 +558,11 @@ static void appendTileTabHTML(
         html += *c;
       }
     }
-    // The gear on Home and its pages only when chosen (Settings tile option).
-    html += home_level ? (configManager.getConfig().head_gear
-                              ? "</span><span class=\"head-button head-gear\"><i class=\"mdi mdi-"
-                              : "</span><span class=\"head-button head-gear is-off\"><i class=\"mdi mdi-")
-                       : "</span><span class=\"head-button\"><i class=\"mdi mdi-";
-    html += home_level ? "cog" : "window-close";
-    // A Settings PIN: the gear's lock like the Settings tile's.
-    html += home_level && configManager.getConfig().settings_pin_enabled
-                ? "\"><span class=\"tile-icon-lock mdi mdi-lock\" aria-hidden=\"true\"></span></i></span></div>\n"
-                : "\"></i></span></div>\n";
+    // No button on any level (user 2026-12-07: the gear went into the
+    // panel's status card, status_menu.h; 2026-12-08: a folder has no X, its
+    // way back is on the left). The hidden gear keeps the time at the
+    // screen's right (admin.css).
+    html += "</span><span class=\"head-button head-gear is-off\"><i class=\"mdi mdi-cog\"></i></span></div>\n";
   }
 
   if (screensaver_mode) {
@@ -1163,10 +1173,23 @@ static void appendTileTabHTML(
       head_panel += "</span></label>";
     };
     head_panel += "<div class=\"head-bar-toggles\">";
-    head_toggle("settings-head-gear", "saveHeadGear(this.checked)", display.head_gear, tr.head_bar_gear);
     head_toggle("head-bar-clock", "saveHeadSwitch('clock', this.checked)", display.head_clock, tr.head_bar_clock);
     head_toggle("head-bar-overview", "saveHeadSwitch('overview', this.checked)", display.head_overview,
                 tr.head_bar_overview);
+    // What goes on, in the head (head_stack.h); the camera's green dot is
+    // switched on the camera's own page.
+    head_toggle("head-bar-messages", "saveHeadSwitch('messages', this.checked)", display.head_messages,
+                tr.head_bar_messages);
+    if (voice_timers::supported()) {
+      head_toggle("head-bar-timers", "saveHeadSwitch('timers', this.checked)", display.head_timers,
+                  tr.head_bar_timers);
+    }
+#if !defined(DEVICE_LAYOUT_480X480)
+    if (speaker::micCapability()) {
+      head_toggle("head-bar-mic-dot", "saveHeadSwitch('mic-dot', this.checked)", display.head_mic_dot,
+                  tr.head_bar_mic_dot);
+    }
+#endif
     head_panel += "</div></section>\n";
   }
   html += R"html(</div>
@@ -1648,18 +1671,7 @@ bool buildAdminFolderTabFragments(uint16_t folder_id, String& button_html, Strin
     String lower = v;
     lower.toLowerCase();
     if (lower == "unavailable") return String("--");
-    if (decimals == 0xFF) {
-      return i18n::localize_numeric_text(
-          configManager.getConfig().language, v);
-    }
-    String normalized = v;
-    normalized.replace(",", ".");
-    char* end = nullptr;
-    float f = strtof(normalized.c_str(), &end);
-    if (!end || end == normalized.c_str()) return v;
-    if (isnan(f) || isinf(f)) return v;
-    return i18n::format_number(
-        configManager.getConfig().language, f, decimals);
+    return i18n::format_decimals(configManager.getConfig().language, v, decimals);
   };
 
   String navigateOptionsHtml;
@@ -1682,13 +1694,277 @@ bool buildAdminFolderTabFragments(uint16_t folder_id, String& button_html, Strin
   TileGridScratch scratch = makeTileGridScratch();
   if (!scratch) return false;
   TileGridConfig& grid = *scratch;
+  const uint32_t load_started_ms = millis();
   tileConfig.loadFolderGrid(folder_id, grid);
+  WebSendPacer::addStorageMs(millis() - load_started_ms);
   tab_id = "folder" + String(folder_id);
   button_html = buildFolderTabButtonHtml(*folder);
+  // As large as the last folder's, so it does not grow piece by piece.
+  static size_t s_folder_bytes = 192U * 1024U;
   tab_html = "";
+  tab_html.reserve(s_folder_bytes);
   appendTileTabHTML(tab_html, folder_id, *folder, grid, formatSensorValue,
                     navigateOptionsHtml);
+  s_folder_bytes = tab_html.length() + 4096U;
   return true;
+}
+
+// The Settings page "Notifications" (settings/notifications.js): where the
+// panel's messages come from, its own rules, their sound and how they ask
+// for attention. The page's values, the rules and the current messages come
+// from /api/notifications; every label is rendered here.
+static void appendNotifyNumberOption(String& html, const char* format, int shown, long value) {
+  char label[48];
+  snprintf(label, sizeof(label), format, shown);
+  html += "<option value=\"";
+  html += String(value);
+  html += "\">";
+  appendHtmlEscaped(html, label);
+  html += "</option>";
+}
+
+static void appendNotificationSettingsHtml(String& html, const i18n::Strings& tr) {
+  html += R"html(
+<div class="settings-section" id="notifySources">
+<div class="section-title">)html";
+  appendHtmlEscaped(html, tr.notify_sources_title);
+  html += R"html(</div>
+<div class="settings-grid">
+<div class="settings-full">
+<label class="settings-checkbox"><input type="checkbox" id="notifyPanel" data-notify="panel"><span>)html";
+  appendHtmlEscaped(html, tr.notify_source_panel);
+  html += R"html(</span></label>
+<div class="settings-note">)html";
+  appendHtmlEscaped(html, tr.notify_source_panel_note);
+  html += R"html(</div>
+</div>
+<div class="settings-full">
+<label class="settings-checkbox"><input type="checkbox" id="notifyHa" data-notify="ha"><span>)html";
+  appendHtmlEscaped(html, tr.notify_source_ha);
+  html += R"html(</span></label>
+<div class="settings-note">)html";
+  appendHtmlEscaped(html, tr.notify_source_ha_note);
+  html += R"html(</div>
+</div>
+<div class="settings-full">
+<label class="settings-checkbox"><input type="checkbox" id="notifyRulesOn" data-notify="rules_on"><span>)html";
+  appendHtmlEscaped(html, tr.notify_rules_title);
+  html += R"html(</span></label>
+</div>
+</div>
+</div>
+<div class="settings-section" id="notifyRulesSection">
+<div class="section-title">)html";
+  appendHtmlEscaped(html, tr.notify_rules_title);
+  html += R"html(</div>
+<div id="notifyRules" class="msg-list"></div>
+<div id="notifyRuleEdit" class="rule-edit" hidden>
+<div class="tile-settings-group">)html";
+  // The two parts by name (user 2026-12-09): what makes the message come,
+  // then how it looks. The headings are the tile panel's own.
+  appendHtmlEscaped(html, tr.notify_rule_group_when);
+  html += R"html(</div>
+<div class="rule-line rule-when-line"><div><label for="notifyRuleEntity_picker">)html";
+  appendHtmlEscaped(html, tr.notify_rule_entity);
+  html += R"html(</label><input type="hidden" id="notifyRuleEntity" data-entity-picker="any"></div>
+<div><label for="notifyRuleWhen">)html";
+  appendHtmlEscaped(html, tr.notify_rule_when);
+  html += R"html(</label><select id="notifyRuleWhen"><option value="is">)html";
+  appendHtmlEscaped(html, tr.notify_when_is);
+  html += R"html(</option><option value="not">)html";
+  appendHtmlEscaped(html, tr.notify_when_not);
+  html += R"html(</option><option value="above">)html";
+  appendHtmlEscaped(html, tr.notify_when_above);
+  html += R"html(</option><option value="below">)html";
+  appendHtmlEscaped(html, tr.notify_when_below);
+  html += R"html(</option></select></div>
+<div><label for="notifyRuleValue">)html";
+  appendHtmlEscaped(html, tr.notify_rule_value);
+  html += R"html(</label><input type="text" id="notifyRuleValue" maxlength="32" autocapitalize="off" spellcheck="false"></div>
+<div><label for="notifyRuleDelay">)html";
+  appendHtmlEscaped(html, tr.notify_rule_delay);
+  html += R"html(</label><select id="notifyRuleDelay"><option value="0">)html";
+  appendHtmlEscaped(html, tr.notify_delay_now);
+  html += R"html(</option>)html";
+  appendNotifyNumberOption(html, tr.notify_minutes, 5, 300);
+  appendNotifyNumberOption(html, tr.notify_minutes, 20, 1200);
+  appendNotifyNumberOption(html, tr.notify_minutes, 60, 3600);
+  html += R"html(</select></div></div>
+<div class="tile-settings-group">)html";
+  // What the rule does (user 2026-12-10, mockup notifications/
+  // webadmin-rule-actions.html): its message, a sound, a view that opens,
+  // each a block with its own checkbox and its fields in the same two columns.
+  appendHtmlEscaped(html, tr.notify_rule_group_then);
+  html += R"html(</div>
+<div class="rule-blocks" id="notifyRuleBlocks">
+<div class="rule-block"><label class="rule-block-name"><input type="checkbox" id="notifyRuleMessage"> )html";
+  appendHtmlEscaped(html, tr.notify_rule_group_message);
+  // The icon button is the tile head's (tiles/tile-head.js data-icon-input,
+  // its list as wide as this .tile-head-row): empty keeps the entity's own
+  // icon, and a message always has one.
+  html += R"html(</label>
+<div class="rule-line tile-head-row" data-tab="notifyRule"><div><div class="tile-title-label"><label for="notifyRuleText">)html";
+  appendHtmlEscaped(html, tr.notify_rule_text);
+  // Auto like a tile's title: the text is the entity's name with the
+  // condition ("Garage is open") and follows them (settings/notifications.js).
+  html += R"html(</label><button type="button" class="tile-title-auto" id="notifyRuleTextAuto" aria-pressed="false">)html";
+  appendHtmlEscaped(html, tr.tile_title_auto);
+  html += R"html(</button></div><input type="text" id="notifyRuleText" maxlength="120"></div>
+<div class="rule-side"><div><label for="notifyRuleIcon_button">)html";
+  appendHtmlEscaped(html, tr.notify_rule_icon);
+  html += R"html(</label><input type="hidden" id="notifyRuleIcon" value=""><button type="button" class="tile-icon-picker" id="notifyRuleIcon_button" data-icon-input="notifyRuleIcon" data-icon-entry="1" data-icon-always="1" data-icon-auto="bell" aria-haspopup="listbox"><i class="mdi mdi-bell"></i></button></div>
+<div><label for="notifyRuleColor">)html";
+  appendHtmlEscaped(html, tr.notify_rule_color);
+  // One square beside the icon: the palette while the color is automatic,
+  // the own color's dot with a small reset otherwise.
+  html += R"html(</label><div class="rule-swatch" id="notifyRuleSwatch"><i class="mdi mdi-palette-outline"></i><span class="rule-swatch-dot"></span><input type="color" id="notifyRuleColor" value="#4DA3FF"><button type="button" class="rule-swatch-reset" id="notifyRuleColorReset" title=")html";
+  appendHtmlEscaped(html, tr.tile_icon_color_auto);
+  html += R"html("><i class="mdi mdi-close"></i></button></div></div>
+<div class="rule-checks"><label class="inline-checkbox"><input type="checkbox" id="notifyRuleFill"> )html";
+  appendHtmlEscaped(html, tr.notify_rule_fill);
+  html += R"html(</label></div></div></div></div>
+<div class="rule-block" id="notifyRuleSoundBlock"><label class="rule-block-name"><input type="checkbox" id="notifyRuleSound"> )html";
+  appendHtmlEscaped(html, tr.notify_sound_title);
+  html += R"html(</label>
+<div class="rule-line"><div><label for="notifyRuleChime">)html";
+  appendHtmlEscaped(html, tr.notify_chime);
+  // -1: the sound chosen for all messages (panel_message::kRuleChimeDefault).
+  html += R"html(</label><select id="notifyRuleChime"><option value="-1">)html";
+  appendHtmlEscaped(html, tr.notify_rule_chime_default);
+  html += R"html(</option><option value="0">)html";
+  appendHtmlEscaped(html, tr.notify_chime_rising);
+  html += R"html(</option><option value="1">)html";
+  appendHtmlEscaped(html, tr.notify_chime_kitchen);
+  html += R"html(</option><option value="2">)html";
+  appendHtmlEscaped(html, tr.notify_chime_bell);
+  html += R"html(</option><option value="3">)html";
+  appendHtmlEscaped(html, tr.notify_chime_marimba);
+  html += R"html(</option><option value="4">)html";
+  appendHtmlEscaped(html, tr.notify_chime_westminster);
+  html += R"html(</option></select></div><button class="btn btn-secondary" type="button" id="notifyRuleListen">)html";
+  appendHtmlEscaped(html, tr.notify_listen);
+  html += R"html(</button></div></div>
+<div class="rule-block"><label class="rule-block-name"><input type="checkbox" id="notifyRuleOpenOn"> )html";
+  appendHtmlEscaped(html, tr.notify_rule_open);
+  // The views come with the page's state (settings/notifications.js).
+  html += R"html(</label>
+<div class="rule-line"><div><label for="notifyRuleOpen">)html";
+  appendHtmlEscaped(html, tr.notify_rule_open_what);
+  html += R"html(</label><select id="notifyRuleOpen"></select></div><div><label for="notifyRuleClose">)html";
+  appendHtmlEscaped(html, tr.notify_rule_close);
+  html += R"html(</label><select id="notifyRuleClose"><option value="0">)html";
+  appendHtmlEscaped(html, tr.notify_rule_close_never);
+  html += R"html(</option>)html";
+  appendNotifyNumberOption(html, tr.notify_seconds, 30, 30);
+  appendNotifyNumberOption(html, tr.notify_seconds, 60, 60);
+  appendNotifyNumberOption(html, tr.notify_minutes, 2, 120);
+  appendNotifyNumberOption(html, tr.notify_minutes, 5, 300);
+  html += R"html(</select></div></div></div>
+</div>
+<div class="rule-foot"><span class="rule-foot-gap"></span><button class="btn btn-secondary" type="button" id="notifyRuleTest">)html";
+  // Shows the message on the panel as the fields stand, once.
+  appendHtmlEscaped(html, tr.notify_rule_test);
+  html += R"html(</button><button class="btn btn-danger" type="button" id="notifyRuleDelete">)html";
+  appendHtmlEscaped(html, tr.admin_delete);
+  html += R"html(</button><button class="btn btn-secondary" type="button" id="notifyRuleCancel">)html";
+  appendHtmlEscaped(html, tr.security_cancel);
+  html += R"html(</button><button class="btn btn-go" type="button" id="notifyRuleSave">)html";
+  appendHtmlEscaped(html, tr.notify_rule_save);
+  html += R"html(</button></div>
+</div>
+<div class="msg-buttons"><button class="btn" type="button" id="notifyRuleAdd">)html";
+  appendHtmlEscaped(html, tr.notify_rule_add);
+  html += R"html(</button></div>
+<div class="settings-note msg-note">)html";
+  appendHtmlEscaped(html, tr.notify_rules_note);
+  html += R"html(</div>
+</div>)html";
+  // Shown where a sound can play: the panel's own speaker or a media player
+  // on the Audio page (audio_out.h); notifications.js follows later changes.
+  {
+    html += R"html(
+<div class="settings-section" id="notifySoundSection")html";
+    if (!audio_out::anyOutput()) html += " hidden";
+    html += R"html(>
+<div class="section-title">)html";
+  appendHtmlEscaped(html, tr.notify_sound_title);
+  html += R"html(</div>
+<div class="settings-grid">
+<div class="settings-full">
+<label class="settings-checkbox"><input type="checkbox" id="notifySound" data-notify="sound"><span>)html";
+  appendHtmlEscaped(html, tr.notify_sound_enable);
+  html += R"html(</span></label>
+<div class="settings-note">)html";
+  appendHtmlEscaped(html, tr.notify_sound_note);
+  html += R"html(</div>
+</div>
+<div><label for="notifyChime">)html";
+  appendHtmlEscaped(html, tr.notify_chime);
+  html += R"html(</label><div class="sound-row"><select id="notifyChime" data-notify="chime"><option value="0">)html";
+  appendHtmlEscaped(html, tr.notify_chime_rising);
+  html += R"html(</option><option value="1">)html";
+  appendHtmlEscaped(html, tr.notify_chime_kitchen);
+  html += R"html(</option><option value="2">)html";
+  appendHtmlEscaped(html, tr.notify_chime_bell);
+  html += R"html(</option><option value="3">)html";
+  appendHtmlEscaped(html, tr.notify_chime_marimba);
+  html += R"html(</option><option value="4">)html";
+  appendHtmlEscaped(html, tr.notify_chime_westminster);
+  html += R"html(</option></select><button class="btn btn-secondary" type="button" id="notifyListen">)html";
+  appendHtmlEscaped(html, tr.notify_listen);
+  html += R"html(</button></div></div>
+<div></div>
+<div><label for="notifyQuietFrom">)html";
+  appendHtmlEscaped(html, tr.notify_quiet_from);
+  html += R"html(</label><input type="time" id="notifyQuietFrom" data-notify="quiet_from"></div>
+<div><label for="notifyQuietTo">)html";
+  appendHtmlEscaped(html, tr.notify_quiet_to);
+  html += R"html(</label><input type="time" id="notifyQuietTo" data-notify="quiet_to"></div>
+<div class="settings-full"><div class="settings-note">)html";
+  appendHtmlEscaped(html, tr.notify_quiet_note);
+  html += R"html(</div></div>
+</div>
+</div>)html";
+  }
+  html += R"html(
+<div class="settings-section" id="notifyAttention">
+<div class="section-title">)html";
+  appendHtmlEscaped(html, tr.notify_attention_title);
+  html += R"html(</div>
+<div class="settings-grid">
+<div class="settings-full">
+<label class="settings-checkbox"><input type="checkbox" id="notifyShake" data-notify="shake"><span>)html";
+  appendHtmlEscaped(html, tr.notify_shake);
+  html += R"html(</span></label>
+</div>
+<div><label for="notifyShakeEvery">)html";
+  appendHtmlEscaped(html, tr.notify_shake_every);
+  html += R"html(</label><select id="notifyShakeEvery" data-notify="shake_s">)html";
+  appendNotifyNumberOption(html, tr.notify_seconds, 6, 6);
+  appendNotifyNumberOption(html, tr.notify_seconds, 30, 30);
+  appendNotifyNumberOption(html, tr.notify_seconds, 60, 60);
+  appendNotifyNumberOption(html, tr.notify_minutes, 5, 300);
+  html += R"html(</select></div>
+<div class="settings-full">
+<label class="settings-checkbox"><input type="checkbox" id="notifyWake" data-notify="wake"><span>)html";
+  appendHtmlEscaped(html, tr.notify_wake);
+  html += R"html(</span></label>
+</div>
+<div><label for="notifyCardTime">)html";
+  appendHtmlEscaped(html, tr.notify_card_time);
+  // 0: the card stays until it is tapped; -1: no card (message_settings.h).
+  html += R"html(</label><select id="notifyCardTime" data-notify="card_s"><option value="-1">)html";
+  appendHtmlEscaped(html, tr.notify_card_off);
+  html += "</option>";
+  appendNotifyNumberOption(html, tr.notify_seconds, 10, 10);
+  appendNotifyNumberOption(html, tr.notify_seconds, 20, 20);
+  appendNotifyNumberOption(html, tr.notify_seconds, 30, 30);
+  appendNotifyNumberOption(html, tr.notify_minutes, 1, 60);
+  html += "<option value=\"0\">";
+  appendHtmlEscaped(html, tr.notify_card_until_tap);
+  html += R"html(</option></select></div>
+</div>
+</div>)html";
 }
 
 // One entry of the Settings list: a colored icon disc, the title and an
@@ -1716,9 +1992,12 @@ static void appendSettingsNavItem(String& html, const char* page, const char* co
 // A status row: icon, title, an optional line under it, and a value on the
 // right ("Connected", "Paired"), as on the panel's System page.
 static void appendSettingsStateRow(String& html, const char* icon, const String& title,
-                                   const String& sub, const String& value, const char* value_icon) {
+                                   const String& sub, const String& value, const char* value_icon,
+                                   const String& attributes = String()) {
   html += R"html(
-<div class="settings-state-row"><i class="mdi mdi-)html";
+<div class="settings-state-row")html";
+  html += attributes;
+  html += R"html(><i class="mdi mdi-)html";
   html += icon;
   html += R"html( settings-state-icon"></i><div class="settings-state-text"><div class="settings-state-title">)html";
   appendHtmlEscaped(html, title);
@@ -1743,6 +2022,23 @@ static void appendSettingsStateRow(String& html, const char* icon, const String&
   html += "</div>";
 }
 
+// What the System page shows about the way to Home Assistant apart from
+// "connected": the route text, the direct link and the pairing. The page
+// carries the key it was built with (#ha_state_row), the poll (/api/language)
+// the current one; when they differ the open page reloads.
+String adminLinkStateKey() {
+  char route[96] = "";
+  settings_model::bridge_route(route, sizeof(route));
+  uint32_t hash = 2166136261u;
+  const auto mix = [&hash](uint32_t value) { hash = (hash ^ value) * 16777619u; };
+  for (const char* c = route; *c; ++c) mix(static_cast<uint8_t>(*c));
+  mix(networkManager.linkConfigured() ? 1u : 0u);
+  mix(command_channel::shownAsPaired() ? 1u : 0u);
+  char key[12];
+  snprintf(key, sizeof(key), "%08lx", static_cast<unsigned long>(hash));
+  return key;
+}
+
 // The Settings tab, ordered like the panel's Settings (WLAN, Lokalisierung,
 // System), then the pages only the Web Admin has: I/O, the built-in camera,
 // files and diagnostics. The list on the left picks one page; the footer
@@ -1756,7 +2052,7 @@ static void appendSettingsTabHtml(String& html, const DeviceConfig& cfg,
   const bool on_wifi = networkTransport.activeKind() == NetworkTransportKind::Wifi;
   const bool camera = local_camera::supported() && Device::kCapabilities.has_builtin_camera;
   const bool link = networkManager.linkConfigured();
-  const bool paired = command_channel::state() == command_channel::PairingState::Active;
+  const bool paired = command_channel::shownAsPaired();
   const String network_title = supports_ethernet ? tr.settings_network : tr.wifi_label;
   String network_name;
   if (connected) network_name = on_wifi ? WiFi.SSID() : String(networkTransport.activeName());
@@ -1775,6 +2071,11 @@ static void appendSettingsTabHtml(String& html, const DeviceConfig& cfg,
   appendSettingsNavItem(html, "system", "#26A69A", "chip", "System", FW_VERSION);
   html += R"html(
 <div class="settings-nav-sep" aria-hidden="true"></div>)html";
+  appendSettingsNavItem(html, "notifications", "#EF5350", "bell", tr.notify_title,
+                        String(tr.notify_rules_title) + " \xC2\xB7 " + tr.notify_sound_title);
+  // Where the sounds play, on every board (audio_out.h): the short line
+  // names the speakers.
+  appendSettingsNavItem(html, "audio", "#5C6BC0", "volume-high", tr.audio_title, audio_out::summary(tr));
   appendSettingsNavItem(html, "io", "#FF8A65", "electric-switch", tr.admin_io,
                         String(tr.tile_type_switch) + " \xC2\xB7 " + tr.admin_io_temperature);
   if (camera) {
@@ -2114,9 +2415,19 @@ data-dhcp-note=")html";
   char route[96];
   const bool has_route = settings_model::bridge_route(route, sizeof(route));
   const bool ha_connected = networkManager.isMqttConnected();
+  // The open page follows the panel (core/localization.js): the poll brings
+  // "connected" for this row, a changed route or pairing reloads the page.
+  // Both words are the panel's own (its System page).
+  String ha_attributes = R"html( id="ha_state_row" data-link-state=")html";
+  ha_attributes += adminLinkStateKey();
+  ha_attributes += R"html(" data-on=")html";
+  appendHtmlEscaped(ha_attributes, tr.security_value_connected);
+  ha_attributes += R"html(" data-off=")html";
+  appendHtmlEscaped(ha_attributes, tr.security_value_offline);
+  ha_attributes += "\"";
   appendSettingsStateRow(html, "lan-connect", "Home Assistant", has_route ? String(route) : String(),
-                         ha_connected ? tr.security_value_connected : tr.settings_not_connected,
-                         ha_connected ? "check" : nullptr);
+                         ha_connected ? tr.security_value_connected : tr.security_value_offline,
+                         ha_connected ? "check" : nullptr, ha_attributes);
   // MQTT stays reachable, folded into one row; on the direct link its fields
   // are kept but not used.
   String mqtt_line;
@@ -2227,9 +2538,7 @@ autocomplete="new-password" value=")html";
   html += tr.security_btn;
   html += R"html(</div>)html";
   appendSettingsStateRow(html, paired ? "link-variant" : "link-variant-off", tr.settings_pairing,
-                         !paired ? tr.settings_not_paired
-                         : link  ? tr.settings_states_encrypted
-                                 : tr.settings_commands_encrypted,
+                         paired ? tr.settings_states_encrypted : tr.settings_not_paired,
                          paired ? tr.settings_paired : "", paired ? "shield-check" : nullptr);
   // The Web Admin password row folds out its fields (web_admin_security_html.cpp).
   appendWebAdminPasswordSettingsHtml(html, tr);
@@ -2238,17 +2547,133 @@ autocomplete="new-password" value=")html";
 </section>
 </form>
 
-<!-- Local GPIO / relay / temperature assignments -->
+<section class="settings-page" data-settings-page="notifications">)html";
+  appendNotificationSettingsHtml(html, tr);
+  html += R"html(
+</section>
+
+<!-- Audio: the speakers the panel's sounds play on (audio_out.h). -->
+<section class="settings-page" data-settings-page="audio">)html";
+  // The panel's own speaker (#182): its highest volume, only on boards with
+  // one. Single settings are one line: label, control, value, button
+  // (build/design-mockups/audio-page-3).
+  if (audio_out::panelAvailable()) {
+    html += R"html(
+<div class="settings-section" id="audioPanelSpeaker">
+<div class="section-title">)html";
+    appendHtmlEscaped(html, tr.audio_panel_speaker);
+    html += R"html(</div>
+<div class="sound-row audio-field"><label class="audio-field-label" for="audioLimit">)html";
+    appendHtmlEscaped(html, tr.audio_max_volume);
+    html += R"html(</label><input type="range" id="audioLimit" min="20" max="100" step="5" value="60"><span class="vol" id="audioLimitValue">60 %</span><button class="btn btn-secondary audio-field-btn" type="button" id="audioLimitListen">)html";
+    appendHtmlEscaped(html, tr.notify_listen);
+    html += R"html(</button></div>
+</div>)html";
+  }
+  // One list (user 2026-12-12): each speaker once, with its volume and three
+  // switches (message and timer sounds, Assist, lowering); settings/audio.js
+  // draws the rows. Assist's switch exists on boards with a microphone.
+  html += R"html(
+<div class="settings-section" id="audioSpeakers">
+<div class="section-title">)html";
+  appendHtmlEscaped(html, tr.audio_speakers);
+  html += R"html(</div>
+<div class="audio-legend"><span><i class="mdi mdi-bell"></i>)html";
+  appendHtmlEscaped(html, tr.audio_role_notify);
+  html += R"html(</span><span id="audioLegendWake" hidden><i class="mdi mdi-microphone"></i>)html";
+  appendHtmlEscaped(html, tr.audio_role_wake);
+  html += R"html(</span><span id="audioLegendAssist" hidden><i class="mdi mdi-account-voice"></i>)html";
+  appendHtmlEscaped(html, tr.audio_role_assist);
+  html += R"html(</span><span><i class="mdi mdi-volume-minus"></i>)html";
+  appendHtmlEscaped(html, tr.audio_role_duck);
+  html += R"html(</span></div>
+<div id="audioList" class="msg-list audio-list"></div>
+<div class="audio-add">
+<button class="btn btn-secondary audio-add-panel" type="button" id="audioAddPanel" hidden><i class="mdi mdi-plus"></i> )html";
+  appendHtmlEscaped(html, tr.audio_this_panel);
+  html += R"html(</button>
+<div class="audio-add-speaker"><input type="hidden" id="audioAddSpeaker" data-entity-picker="media" data-entity-empty=")html";
+  appendHtmlEscaped(html, String("+ ") + tr.audio_add_speaker);
+  html += R"html("></div>
+</div>
+</div>
+<div class="settings-section" id="audioTones">
+<div class="section-title">)html";
+  appendHtmlEscaped(html, tr.audio_tones);
+  // The wake word's sound only on boards with a microphone; the timer's
+  // sound and volume on every board (user 2026-12-13,
+  // build/design-mockups/audio-page-5).
+  html += R"html(</div>
+<div class="sound-row audio-field" id="audioWakeRow" hidden><label class="audio-field-label" for="audioWakeChime"><i class="mdi mdi-microphone audio-label-icon"></i>)html";
+  appendHtmlEscaped(html, tr.audio_wake_word);
+  html += R"html(</label><select id="audioWakeChime"><option value="-1">)html";
+  appendHtmlEscaped(html, tr.audio_sound_off);
+  // The wake word's own short sounds (timer_chime.h ids 5..7).
+  html += R"html(</option><option value="5">)html";
+  appendHtmlEscaped(html, tr.audio_wake_two);
+  html += R"html(</option><option value="6">)html";
+  appendHtmlEscaped(html, tr.audio_wake_ping);
+  html += R"html(</option><option value="7">)html";
+  appendHtmlEscaped(html, tr.audio_wake_three);
+  html += R"html(</option></select><button class="btn btn-secondary audio-field-btn" type="button" id="audioWakeListen">)html";
+  appendHtmlEscaped(html, tr.notify_listen);
+  // The timer's sounds in voice_timer::kSoundIds ids; settings/audio.js adds
+  // the user's own sounds the Bridge lists ("file:<name>").
+  html += R"html(</button></div>
+<div class="sound-row audio-field"><label class="audio-field-label" for="audioTimerSound"><i class="mdi mdi-timer-outline audio-label-icon"></i>)html";
+  appendHtmlEscaped(html, tr.audio_timer);
+  html += R"html(</label><select id="audioTimerSound"><option value="off">)html";
+  appendHtmlEscaped(html, tr.audio_sound_off);
+  html += R"html(</option><option value="rising_three">)html";
+  appendHtmlEscaped(html, tr.notify_chime_rising);
+  html += R"html(</option><option value="kitchen_beep">)html";
+  appendHtmlEscaped(html, tr.notify_chime_kitchen);
+  html += R"html(</option><option value="soft_bell">)html";
+  appendHtmlEscaped(html, tr.notify_chime_bell);
+  html += R"html(</option><option value="marimba">)html";
+  appendHtmlEscaped(html, tr.notify_chime_marimba);
+  html += R"html(</option><option value="westminster">)html";
+  appendHtmlEscaped(html, tr.notify_chime_westminster);
+  html += R"html(</option></select><button class="btn btn-secondary audio-field-btn" type="button" id="audioTimerListen">)html";
+  appendHtmlEscaped(html, tr.notify_listen);
+  html += R"html(</button></div>
+<div class="sound-row audio-field"><label class="audio-field-label" for="audioTimerBoost"><i class="mdi mdi-volume-high audio-label-icon"></i>)html";
+  appendHtmlEscaped(html, tr.audio_timer_volume);
+  html += R"html(</label><input type="range" id="audioTimerBoost" min="100" max="200" step="10" value="150"><span class="vol" id="audioTimerBoostValue">150 %</span><button class="btn btn-secondary audio-field-btn audio-field-gap" type="button" tabindex="-1" aria-hidden="true">)html";
+  // An invisible twin of Listen keeps the value under the other values.
+  appendHtmlEscaped(html, tr.notify_listen);
+  html += R"html(</button></div>
+</div>
+<div class="settings-section" id="audioDuckSection">
+<div class="section-title">)html";
+  appendHtmlEscaped(html, tr.audio_role_duck);
+  html += R"html(</div>
+<div class="sound-row audio-field"><label class="audio-field-label" for="audioDuck"><i class="mdi mdi-volume-minus audio-label-icon"></i>)html";
+  appendHtmlEscaped(html, tr.audio_strength);
+  html += R"html(</label><input type="range" id="audioDuck" min="0" max="100" step="5" value="70"><span class="vol" id="audioDuckValue">70 %</span><button class="btn btn-secondary audio-field-btn" type="button" id="audioDuckTest">)html";
+  appendHtmlEscaped(html, tr.audio_test);
+  html += R"html(</button></div>
+</div>
+</section>
+
+<!-- Local GPIO assignments (hardware/editor.js: hardwareIoTypes) -->
 <section class="settings-page settings-page-io" data-settings-page="io">
 <div class="hardware-io-content">
 <div class="settings-actions hardware-io-toolbar">
-<button id="hardwareIoAddSwitch" class="btn btn-secondary hardware-io-add-button" type="button">+ )html";
-  html += tr.tile_type_switch;
-  html += R"html(</button>
-<button id="hardwareIoAddTemperature" class="btn btn-secondary hardware-io-add-button" type="button">+ )html";
-  html += tr.admin_io_temperature;
-  html += R"html(</button>
-</div>
+)html";
+  const struct { const char* type; const char* label; } io_types[] = {
+      {"relay", tr.tile_type_switch}, {"button", tr.admin_io_button},
+      {"encoder", tr.admin_io_encoder}, {"temperature", tr.tile_type_sensor},
+      {"led", tr.admin_io_led_strip}};
+  for (const auto& io_type : io_types) {
+    html += R"html(<button data-hardware-io-add=")html";
+    html += io_type.type;
+    html += R"html(" class="btn btn-secondary hardware-io-add-button" type="button">+ )html";
+    html += io_type.label;
+    html += R"html(</button>
+)html";
+  }
+  html += R"html(</div>
 <div id="hardwareIoList" class="hardware-io-list">
 <div class="hardware-io-loading">)html";
   html += tr.loading;
@@ -2490,18 +2915,7 @@ String WebAdminServer::getAdminPage() {
     String lower = v;
     lower.toLowerCase();
     if (lower == "unavailable") return String("--");
-    if (decimals == 0xFF) {
-      return i18n::localize_numeric_text(
-          configManager.getConfig().language, v);
-    }
-    String normalized = v;
-    normalized.replace(",", ".");
-    char* end = nullptr;
-    float f = strtof(normalized.c_str(), &end);
-    if (!end || end == normalized.c_str()) return v;  // Non-numeric value.
-    if (isnan(f) || isinf(f)) return v;
-    return i18n::format_number(
-        configManager.getConfig().language, f, decimals);
+    return i18n::format_decimals(configManager.getConfig().language, v, decimals);
   };
 
   const auto& folders = tileConfig.getFolders();
@@ -2522,10 +2936,11 @@ String WebAdminServer::getAdminPage() {
   }
 
   String html;
-  // The shell still contains Home, settings and the screensaver editor. A
-  // realistic reserve avoids repeated reallocations while the other folders
-  // are loaded on demand by the browser.
-  html.reserve(192 * 1024);
+  // The shell still contains Home, settings and the screensaver editor; the
+  // browser loads the other folders on demand. As large as the last one, so it
+  // does not grow piece by piece.
+  static size_t s_page_bytes = 512U * 1024U;
+  html.reserve(s_page_bytes);
   html += "<!DOCTYPE html>\n<html lang=\"";
   html += tr.html_lang;
   // The panel's theme (ui_theme.h): the preview paints with its roles
@@ -2680,6 +3095,7 @@ onclick="switchTab('tab-network')">
 </html>
 )html";
 
+  s_page_bytes = html.length() + 4096U;
   return html;
 }
 

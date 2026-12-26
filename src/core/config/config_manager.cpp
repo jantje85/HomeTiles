@@ -62,6 +62,9 @@ static bool persisted_config_equal(const DeviceConfig& a,
          a.head_gear == b.head_gear &&
          a.head_clock == b.head_clock &&
          a.head_overview == b.head_overview &&
+         a.head_messages == b.head_messages &&
+         a.head_timers == b.head_timers &&
+         a.head_mic_dot == b.head_mic_dot &&
          strcmp(a.radar_source, b.radar_source) == 0 &&
          strcmp(a.head_title, b.head_title) == 0 &&
          strcmp(a.head_icon, b.head_icon) == 0 &&
@@ -76,6 +79,12 @@ static bool persisted_config_equal(const DeviceConfig& a,
          a.auto_sleep_seconds == b.auto_sleep_seconds &&
          a.auto_screensaver_enabled == b.auto_screensaver_enabled &&
          a.auto_screensaver_seconds == b.auto_screensaver_seconds &&
+         a.home_return_enabled == b.home_return_enabled &&
+         a.home_return_seconds == b.home_return_seconds &&
+         a.popup_close_enabled == b.popup_close_enabled &&
+         a.popup_close_seconds == b.popup_close_seconds &&
+         night_mode::same(a.night, b.night) &&
+         a.page_slide == b.page_slide &&
          a.auto_sleep_battery_enabled == b.auto_sleep_battery_enabled &&
          a.auto_sleep_battery_seconds == b.auto_sleep_battery_seconds &&
          a.status_time_font_size == b.status_time_font_size &&
@@ -121,6 +130,22 @@ static uint16_t normalize_sleep_seconds(uint16_t seconds) {
     }
   }
   return closest;
+}
+
+// The night mode (#75) with the sleep steps for its time without a touch.
+static night_mode::Settings normalized_night(night_mode::Settings night) {
+  night = night_mode::normalized(night);
+  night.after_seconds = normalize_sleep_seconds(night.after_seconds);
+  return night;
+}
+
+static void put_night(BatchedNvsWrite::Preferences& prefs, const night_mode::Settings& night) {
+  prefs.putUChar("night_mode", night.mode);
+  prefs.putUShort("night_start", night.start);
+  prefs.putUShort("night_end", night.end);
+  prefs.putUChar("night_pct", night.brightness_pct);
+  prefs.putUChar("night_touch", night.touch_pct);
+  prefs.putUShort("night_after", night.after_seconds);
 }
 
 static uint8_t rotation_quarters_from_legacy(bool rotate_180) {
@@ -247,6 +272,9 @@ ConfigManager::ConfigManager() {
   config.head_gear = false;
   config.head_clock = true;
   config.head_overview = true;
+  config.head_messages = true;
+  config.head_timers = true;
+  config.head_mic_dot = true;
   config.theme = 0;
   config.theme_auto_last = 0;
   config.display_rotated_180 = false;
@@ -260,6 +288,14 @@ ConfigManager::ConfigManager() {
   config.auto_sleep_seconds = 60;
   config.auto_screensaver_enabled = false;
   config.auto_screensaver_seconds = 60;
+  // Off by default (#163): an existing panel keeps its page.
+  config.home_return_enabled = false;
+  config.home_return_seconds = 60;
+  // Off by default (user 2026-12-16): a popup stays until it is closed.
+  config.popup_close_enabled = false;
+  config.popup_close_seconds = 60;
+  config.night = night_mode::kDefaults;
+  config.page_slide = false;
   config.auto_sleep_battery_enabled = config.auto_sleep_enabled;
   config.auto_sleep_battery_seconds = config.auto_sleep_seconds;
   config.status_time_font_size = 48;
@@ -288,7 +324,8 @@ static uint8_t normalize_display_brightness(uint8_t brightness) {
   // Preserve raw 0 for the low-level sleep/restart paths only. Persisted
   // normal brightness must remain at the exact panel's measured visible floor.
   return configured_min;
-#elif defined(DEVICE_GUITION_ESP32_4848S040) || defined(DEVICE_GOLDEN_SECURITY_GS_T3E_V2)
+#elif defined(DEVICE_GUITION_ESP32_4848S040) || defined(DEVICE_GOLDEN_SECURITY_GS_T3E_V2) || \
+    defined(DEVICE_GOLDEN_SECURITY_GS_T3E_V24) || defined(DEVICE_PANLEE_ZX3D95CE01S)
   // The first S3 brightness test build could persist values below the panel's
   // measured visible threshold. Upgrade those values to the new 1 % floor
   // instead of unexpectedly jumping to the generic default.
@@ -395,6 +432,9 @@ bool ConfigManager::load() {
   config.head_gear = prefs.getBool("head_gear", false);
   config.head_clock = prefs.getBool("head_clock", true);
   config.head_overview = prefs.getBool("head_overview", true);
+  config.head_messages = prefs.getBool("head_messages", true);
+  config.head_timers = prefs.getBool("head_timers", true);
+  config.head_mic_dot = prefs.getBool("head_mic_dot", true);
   config.radar_source[0] = '\0';
   if (prefs.isKey("radar_source")) prefs.getString("radar_source", config.radar_source, sizeof(config.radar_source));
   config.head_title[0] = '\0';
@@ -442,6 +482,18 @@ bool ConfigManager::load() {
   config.auto_screensaver_enabled = prefs.getBool("ss_auto_en", false);
   config.auto_screensaver_seconds = normalize_sleep_seconds(
       prefs.getUShort("ss_auto_sec", 60));
+  config.home_return_enabled = prefs.getBool("home_ret_en", false);
+  config.home_return_seconds = normalize_sleep_seconds(prefs.getUShort("home_ret_sec", 60));
+  config.popup_close_enabled = prefs.getBool("popup_cl_en", false);
+  config.popup_close_seconds = normalize_sleep_seconds(prefs.getUShort("popup_cl_sec", 60));
+  config.night.mode = prefs.getUChar("night_mode", night_mode::kDefaults.mode);
+  config.night.start = prefs.getUShort("night_start", night_mode::kDefaults.start);
+  config.night.end = prefs.getUShort("night_end", night_mode::kDefaults.end);
+  config.night.brightness_pct = prefs.getUChar("night_pct", night_mode::kDefaults.brightness_pct);
+  config.night.touch_pct = prefs.getUChar("night_touch", night_mode::kDefaults.touch_pct);
+  config.night.after_seconds = prefs.getUShort("night_after", night_mode::kDefaults.after_seconds);
+  config.night = normalized_night(config.night);
+  config.page_slide = prefs.getBool("page_follow", false);
   config.auto_sleep_battery_enabled = prefs.isKey("sleep_bat_en")
                                       ? prefs.getBool("sleep_bat_en", config.auto_sleep_enabled)
                                       : config.auto_sleep_enabled;
@@ -729,6 +781,9 @@ bool ConfigManager::save(const DeviceConfig& cfg) {
   prefs.putBool("head_gear", normalized.head_gear);
   prefs.putBool("head_clock", normalized.head_clock);
   prefs.putBool("head_overview", normalized.head_overview);
+  prefs.putBool("head_messages", normalized.head_messages);
+  prefs.putBool("head_timers", normalized.head_timers);
+  prefs.putBool("head_mic_dot", normalized.head_mic_dot);
   prefs.putString("radar_source", normalized.radar_source);
   prefs.putString("head_title", normalized.head_title);
   prefs.putString("head_icon", normalized.head_icon);
@@ -745,6 +800,12 @@ bool ConfigManager::save(const DeviceConfig& cfg) {
   prefs.putBool("ss_auto_en", normalized.auto_screensaver_enabled);
   prefs.putUShort("ss_auto_sec",
                   normalize_sleep_seconds(normalized.auto_screensaver_seconds));
+  prefs.putBool("home_ret_en", normalized.home_return_enabled);
+  prefs.putUShort("home_ret_sec", normalize_sleep_seconds(normalized.home_return_seconds));
+  prefs.putBool("popup_cl_en", normalized.popup_close_enabled);
+  prefs.putUShort("popup_cl_sec", normalize_sleep_seconds(normalized.popup_close_seconds));
+  put_night(prefs, normalized_night(normalized.night));
+  prefs.putBool("page_follow", normalized.page_slide);
   prefs.putBool("sleep_bat_en", normalized.auto_sleep_battery_enabled);
   prefs.putUShort("sleep_bat_sec", normalized.auto_sleep_battery_seconds);
   prefs.putUChar(STATUS_TIME_FONT_KEY,
@@ -931,7 +992,66 @@ bool ConfigManager::saveScreensaverTimeout(bool enabled, uint16_t seconds) {
   return true;
 }
 
-// One switch of the head bar (gear, time, overview): stored at once.
+// Back to Home after the time without a touch (#163), stored like the
+// screensaver timeout.
+bool ConfigManager::saveHomeReturn(bool enabled, uint16_t seconds) {
+  const uint16_t normalized_seconds = normalize_sleep_seconds(seconds);
+  if (config.home_return_enabled == enabled && config.home_return_seconds == normalized_seconds) {
+    return true;
+  }
+  Device::ScopedStorageWrite storage_write(BatchedNvsWrite::kNeedsDisplayGuard);
+  BatchedNvsWrite::Preferences prefs;
+  if (!prefs.begin(PREF_NAMESPACE, false)) {
+    Serial.println("ConfigManager: Failed to open Home return preferences");
+    return false;
+  }
+  prefs.putBool("home_ret_en", enabled);
+  prefs.putUShort("home_ret_sec", normalized_seconds);
+  if (!BatchedNvsWrite::finish(prefs)) return false;
+
+  config.home_return_enabled = enabled;
+  config.home_return_seconds = normalized_seconds;
+  return true;
+}
+
+// An open popup closes after the time without a touch (user 2026-12-16),
+// stored like Back to Home.
+bool ConfigManager::savePopupClose(bool enabled, uint16_t seconds) {
+  const uint16_t normalized_seconds = normalize_sleep_seconds(seconds);
+  if (config.popup_close_enabled == enabled && config.popup_close_seconds == normalized_seconds) {
+    return true;
+  }
+  Device::ScopedStorageWrite storage_write(BatchedNvsWrite::kNeedsDisplayGuard);
+  BatchedNvsWrite::Preferences prefs;
+  if (!prefs.begin(PREF_NAMESPACE, false)) {
+    Serial.println("ConfigManager: Failed to open popup close preferences");
+    return false;
+  }
+  prefs.putBool("popup_cl_en", enabled);
+  prefs.putUShort("popup_cl_sec", normalized_seconds);
+  if (!BatchedNvsWrite::finish(prefs)) return false;
+
+  config.popup_close_enabled = enabled;
+  config.popup_close_seconds = normalized_seconds;
+  return true;
+}
+
+bool ConfigManager::saveNight(const night_mode::Settings& night) {
+  const night_mode::Settings normalized = normalized_night(night);
+  if (night_mode::same(config.night, normalized)) return true;
+  Device::ScopedStorageWrite storage_write(BatchedNvsWrite::kNeedsDisplayGuard);
+  BatchedNvsWrite::Preferences prefs;
+  if (!prefs.begin(PREF_NAMESPACE, false)) {
+    Serial.println("ConfigManager: Failed to open night mode preferences");
+    return false;
+  }
+  put_night(prefs, normalized);
+  if (!BatchedNvsWrite::finish(prefs)) return false;
+  config.night = normalized;
+  return true;
+}
+
+// One switch, mostly of the head bar (gear, time, overview): stored at once.
 static bool saveHeadSwitch(bool& field, const char* key, bool enabled) {
   if (field == enabled) return true;
   Device::ScopedStorageWrite storage_write(BatchedNvsWrite::kNeedsDisplayGuard);
@@ -961,6 +1081,18 @@ bool ConfigManager::saveHeadClock(bool enabled) { return saveHeadSwitch(config.h
 bool ConfigManager::saveHeadOverview(bool enabled) {
   return saveHeadSwitch(config.head_overview, "head_overview", enabled);
 }
+
+bool ConfigManager::saveHeadMessages(bool enabled) {
+  return saveHeadSwitch(config.head_messages, "head_messages", enabled);
+}
+
+bool ConfigManager::saveHeadTimers(bool enabled) { return saveHeadSwitch(config.head_timers, "head_timers", enabled); }
+
+bool ConfigManager::saveHeadMicDot(bool enabled) {
+  return saveHeadSwitch(config.head_mic_dot, "head_mic_dot", enabled);
+}
+
+bool ConfigManager::savePageSlide(bool enabled) { return saveHeadSwitch(config.page_slide, "page_follow", enabled); }
 
 // At most size - 1 bytes, never cutting a UTF-8 character.
 static void copy_utf8(const String& src, char* dst, size_t size) {
@@ -1226,6 +1358,11 @@ void ConfigManager::clear() {
   config.head_gear = false;
   config.head_clock = true;
   config.head_overview = true;
+  config.head_messages = true;
+  config.head_timers = true;
+  config.head_mic_dot = true;
+  config.night = night_mode::kDefaults;
+  config.page_slide = false;
   config.theme = 0;
   config.theme_auto_last = 0;
   config.display_rotated_180 = false;

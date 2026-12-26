@@ -108,11 +108,13 @@ assert.match(rawBody, /settings_model::bridge_route\(route, sizeof\(route\)\)/);
 assert.match(between(rawScreen, 'void system_tick() {', 'sync_dialog(v);'),
   /settings_model::bridge_route\(route, sizeof\(route\)\)[\s\S]*lv_label_set_text\(g_route_label, route\)/);
 assert.match(model, /bool bridge_route\(char\* buf, size_t len\) \{[\s\S]*linkConfigured\(\)[\s\S]*settings_link_direct_fmt[\s\S]*mqtt_host[\s\S]*settings_link_mqtt_fmt/);
-// Paired over the direct link, the states are sealed too.
-assert.match(rawBody, /settings_model::link_active\(\) \? s\.settings_states_encrypted : s\.settings_commands_encrypted/);
+// Paired means the direct link, where the states are sealed too; a panel on
+// MQTT shows "not paired" with Pair (test-pairing-belongs-to-link).
+assert.match(rawBody, /settings_parts::row\(security, "link-variant", s\.settings_pairing, s\.settings_states_encrypted\);/);
+assert.match(model, /v\.pairing = command_channel::shownAsPaired\(\) \? PairState::Paired : PairState::NotPaired;/);
 // The longer line scrolls back and forth (the shared helper).
 assert.match(rawBody, /ui_text_scroll::apply\(r\.sub\);\s*good_state\(r\.row, s\.settings_paired/);
-for (const key of ['settings_commands_encrypted', 'settings_paired', 'pairing_discoverable', 'settings_not_paired',
+for (const key of ['settings_states_encrypted', 'settings_paired', 'pairing_discoverable', 'settings_not_paired',
   'settings_pair', 'pairing_no_answer', 'pairing_rejected', 'settings_password_asks', 'security_state_on',
   'settings_set_password_now', 'settings_password_none', 'settings_allow']) {
   assert.match(page, new RegExp(`s\\.${key}\\b`), `Security shows ${key}`);
@@ -148,7 +150,7 @@ assert.match(page, /2 \* corner > settings_style::kSystemButtonMin \? 2 \* corne
 assert.match(page, /settings_style::apply_tile_radius\(b\);/);
 assert.doesNotMatch(page, /head_height \+ free/, 'the head no longer stretches to push the buttons down');
 // The page follows the state while it shows.
-assert.match(between(screen, 'void build_page() {', 'void clear_refs() {'),
+assert.match(between(screen, 'void show_page(bool again) {', 'void build_page() {'),
   /g_page_timer = lv_timer_create\(on_page_timer, 500, nullptr\);/);
 assert.match(between(screen, 'void did_hide() {', 'void refresh_lines() {'), /stop_page_timer\(\);/);
 

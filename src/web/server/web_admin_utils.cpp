@@ -1,8 +1,10 @@
 #include "src/web/server/web_admin_utils.h"
+#include "src/web/server/web_background_send.h"
 #include "src/core/text/title_text.h"
 #include <WiFi.h>
 #include <esp_heap_caps.h>
 #include <algorithm>
+#include <utility>
 #include <vector>
 #include <ctype.h>
 
@@ -29,14 +31,14 @@ void copyToBuffer(char* dest, size_t max_len, const String& value) {
 }
 
 void appendHtmlEscaped(String& out, const String& value) {
-  for (size_t i = 0; i < value.length(); ++i) {
-    char c = value.charAt(i);
-    switch (c) {
-      case '&': out += "&amp;"; break;
-      case '<': out += "&lt;"; break;
-      case '>': out += "&gt;"; break;
-      case '"': out += "&quot;"; break;
-      default: out += c; break;
+  EscapedText text(out);
+  for (const char *c = value.c_str(), *end = c + value.length(); c < end; ++c) {
+    switch (*c) {
+      case '&': text.add("&amp;", 5); break;
+      case '<': text.add("&lt;", 4); break;
+      case '>': text.add("&gt;", 4); break;
+      case '"': text.add("&quot;", 6); break;
+      default: text.add(*c); break;
     }
   }
 }
@@ -176,6 +178,51 @@ String lookupKeyValue(const String& text, const String& key) {
   return "";
 }
 
+namespace {
+
+// With the length in the header the WebServer writes a piece as it is.
+// Without it (chunked transfer) every piece went out as three packets: its
+// length, a copy of the piece and a line end.
+void sendHead(WebServer& server, int code, const char* content_type, size_t length) {
+  server.sendHeader("Connection", "close");
+  server.setContentLength(length);
+  server.send(code, content_type, "");
+}
+
+// Below this the packing gains nothing a person would notice.
+constexpr size_t kPackFromBytes = 8U * 1024U;
+
+// Every browser takes gzip (admin.js is stored that way). `?nogzip=1` behind the
+// address asks for the page as it is, should packing ever go wrong.
+bool wantsPacked(WebServer& server) {
+  return server.header("Accept-Encoding").indexOf("gzip") >= 0 && !server.hasArg("nogzip");
+}
+
+// The length of a packed answer is known only at its end. For HTTP/1.1 the
+// WebServer announces chunks then, and would end them itself when the handler
+// returns; the task writes them and their end instead.
+struct ChunkedAnswer : WebServer {
+  static bool takeOver(WebServer& server) {
+    bool& chunked = server.*(&ChunkedAnswer::_chunked);
+    const bool announced = chunked;
+    chunked = false;
+    return announced;
+  }
+};
+
+void sendPieces(WebServer& server, const char* data, size_t len, size_t chunk_size) {
+  WebSendPacer pacer;
+  for (size_t offset = 0; offset < len; offset += chunk_size) {
+    const size_t length = std::min(chunk_size, len - offset);
+    server.sendContent(data + offset, length);
+    delay(2);
+    yield();
+    pacer.wait(offset + length);
+  }
+}
+
+}  // namespace
+
 void sendChunkedResponse(WebServer& server,
                          int code,
                          const char* content_type,
@@ -187,46 +234,77 @@ void sendChunkedResponse(WebServer& server,
     return;
   }
 
-  server.sendHeader("Connection", "close");
-  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
-  server.send(code, content_type, "");
-
-  WebSendPacer pacer;
-  const size_t len = body.length();
-  for (size_t offset = 0; offset < len; offset += chunk_size) {
-    const size_t end = std::min(offset + chunk_size, len);
-    server.sendContent(body.substring(offset, end));
-    delay(2);
-    yield();
-    pacer.wait();
-  }
-
-  server.sendContent("");
-  delay(2);
-  yield();
+  sendHead(server, code, content_type, body.length());
+  sendPieces(server, body.c_str(), body.length(), chunk_size);
 }
 
-WebSendPacer::WebSendPacer()
-    : start_free_(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)), lowest_free_(start_free_) {}
+void sendBesideDisplay(WebServer& server, int code, const char* content_type, String&& body) {
+  if (body.length() <= kWebSendPieceBytes) {
+    server.send(code, content_type, body);
+    return;
+  }
+  if (body.length() >= kPackFromBytes && wantsPacked(server) && web_background_send::take_packed(std::move(body))) {
+    server.sendHeader("Content-Encoding", "gzip");
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(code, content_type, "");
+    web_background_send::go_packed(server.client(), ChunkedAnswer::takeOver(server));
+    return;
+  }
+  sendHead(server, code, content_type, body.length());
+  if (web_background_send::start(server.client(), std::move(body))) return;
+  sendPieces(server, body.c_str(), body.length(), kWebSendPieceBytes);
+}
 
-void WebSendPacer::wait() {
-  // At most 200 ms per chunk and 2 s per response: a stalled link still
-  // finishes the response as before.
+void sendFlashBesideDisplay(WebServer& server, const char* content_type, const uint8_t* data, size_t size) {
+  sendHead(server, 200, content_type, size);
+  if (web_background_send::start(server.client(), data, size)) return;
+  sendPieces(server, reinterpret_cast<const char*>(data), size, kWebSendPieceBytes);
+}
+
+namespace {
+uint32_t g_paced_send_ms = 0;
+uint32_t g_storage_ms = 0;
+}  // namespace
+
+WebSendPacer::WebSendPacer()
+    : start_free_(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)), lowest_free_(start_free_), started_ms_(millis()) {}
+
+uint32_t WebSendPacer::takeSendMs() {
+  const uint32_t ms = g_paced_send_ms;
+  g_paced_send_ms = 0;
+  return ms;
+}
+
+void WebSendPacer::addStorageMs(uint32_t ms) { g_storage_ms += ms; }
+
+uint32_t WebSendPacer::takeStorageMs() {
+  const uint32_t ms = g_storage_ms;
+  g_storage_ms = 0;
+  return ms;
+}
+
+void WebSendPacer::wait(size_t sent_bytes) {
+  // At most 200 ms per chunk. Per response: until it has taken 2 s longer
+  // than the slowest pace needs for the bytes written so far. A slow link
+  // gets the time it had with the fixed 512-byte pauses, and a stalled one
+  // still finishes the response.
   constexpr uint32_t kChunkWaitMs = 200;
   constexpr uint32_t kResponseWaitMs = 2000;
+  const uint32_t allowed_ms = kResponseWaitMs + static_cast<uint32_t>(sent_bytes / kSlowestBytesPerMs);
   const uint32_t started = millis();
   for (;;) {
     const uint32_t free_now = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     if (free_now < lowest_free_) lowest_free_ = free_now;
     if (free_now + kInFlightBytes >= start_free_) break;
-    const uint32_t waited = millis() - started;
-    if (waited >= kChunkWaitMs || waited_ms_ + waited >= kResponseWaitMs) break;
+    const uint32_t now = millis();
+    if (now - started >= kChunkWaitMs || now - started_ms_ >= allowed_ms) break;
     delay(2);
   }
   waited_ms_ += millis() - started;
 }
 
 WebSendPacer::~WebSendPacer() {
+  g_paced_send_ms += millis() - started_ms_;
   if (waited_ms_ < 10) return;
   Serial.printf("[WebAdmin] Response paced for the network: waited %lu ms, internal free %u -> %u KB\n",
                 static_cast<unsigned long>(waited_ms_), static_cast<unsigned>(start_free_ / 1024),

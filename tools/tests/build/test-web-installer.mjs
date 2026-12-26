@@ -1,12 +1,16 @@
 import { releaseProfiles } from '../../device-catalog.js';
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import {
   APP_SLOTS,
   DEVICE_PROFILES,
+  FACTORY_IMAGE_SIZE,
+  isFactoryImageSize,
   PARTITION_TABLE,
   REQUIRED_PARTITIONS,
   assertFirmwareRevisionCompatible,
@@ -17,9 +21,10 @@ import {
   parseEspIdfPartitionTable,
   releaseAssetNames,
   resolveSameOriginAsset,
+  unpackGzip,
   validateFirmwareDescriptor,
 } from "../../../docs/assets/javascripts/installer-contract.mjs";
-import { selectDevicesForPublication } from "../../../release-helper/prepare-web-installer.mjs";
+import { packForSite, selectDevicesForPublication } from "../../../release-helper/prepare-web-installer.mjs";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const read = (relativePath) =>
@@ -32,7 +37,7 @@ function fixtureRelease(tag = "v0.6.5") {
     for (const [mode, name] of Object.entries(names)) {
       assets.push({
         name,
-        size: mode === "factory" ? device.flashSize : APP_SLOTS[0].size - 4096,
+        size: mode === "factory" ? FACTORY_IMAGE_SIZE : APP_SLOTS[0].size - 4096,
         digest: `sha256:${"a".repeat(64)}`,
         browser_download_url:
           `https://github.com/GalusPeres/HomeTiles/releases/download/${tag}/${name}`,
@@ -83,18 +88,27 @@ function firmwareFixture(deviceKey, appOffset = 0, silicon = null) {
   return bytes;
 }
 
-assert.equal(DEVICE_PROFILES.length, 23, "Every explicit firmware choice needs an installer profile.");
-assert.equal(new Set(DEVICE_PROFILES.map((device) => device.key)).size, 23);
-assert.equal(DEVICE_PROFILES.filter((device) => device.chipFamily === "ESP32-S3").length, 4);
-assert.equal(DEVICE_PROFILES.filter((device) => device.chipFamily === "ESP32-P4").length, 19);
+assert.equal(DEVICE_PROFILES.length, 36, "Every explicit firmware choice needs an installer profile.");
+assert.equal(new Set(DEVICE_PROFILES.map((device) => device.key)).size, 36);
+assert.equal(DEVICE_PROFILES.filter((device) => device.chipFamily === "ESP32-S3").length, 9);
+assert.equal(DEVICE_PROFILES.filter((device) => device.chipFamily === "ESP32-P4").length, 26);
+assert.deepEqual(
+  DEVICE_PROFILES.filter((device) => device.chipFamily === "ESP32-S31").map((device) => device.key),
+  ["guition_jc1060f570c"],
+);
 for (const device of DEVICE_PROFILES.filter((candidate) => candidate.chipFamily === "ESP32-P4")) {
   const contract = {
     waveshare_touch_lcd_7b_rev3: ["post_v3", 301, 399],
     waveshare_touch_lcd_10_1_rev3: ["post_v3", 301, 399],
     guition_jc8012p4a1_v3: ["post_v3", 301, 399],
+    guition_jc1060p470c_v3: ["post_v3", 301, 399],
     waveshare_touch_lcd_5_rev3: ["post_v3", 301, 399],
     waveshare_touch_lcd_4_3_rev3: ["post_v3", 301, 399],
     waveshare_touch_lcd_8_rev3: ["post_v3", 301, 399],
+    waveshare_4b_rev3: ["post_v3", 301, 399],
+    waveshare_touch_lcd_7_rev3: ["post_v3", 301, 399],
+    elecrow_crowpanel_10_1_rev3: ["post_v3", 301, 399],
+    guition_jc4880p443_portrait_rev3: ["post_v3", 301, 399],
   }[device.key] || ["pre_v3", 1, 199];
   assert.equal(device.siliconVariant, contract[0]);
   assert.equal(device.minimumRevision, contract[1]);
@@ -110,19 +124,26 @@ assert.equal(
 );
 for (const [key, chipFamily, flashSize, labelPattern, status = "validation-pending"] of [
   ["waveshare_touch_lcd_4_3", "ESP32-P4", 32 * 1024 * 1024, /4\.3 inch \(ESP32-P4 before v3\.0\)/],
-  ["waveshare_touch_lcd_4_3_rev3", "ESP32-P4", 32 * 1024 * 1024, /4\.3 inch \(ESP32-P4 v3\.1 or newer, experimental\)/],
+  ["waveshare_touch_lcd_4_3_rev3", "ESP32-P4", 32 * 1024 * 1024, /4\.3 inch \(ESP32-P4 v3\.1 or newer\)/, "supported"],
   ["waveshare_touch_lcd_8", "ESP32-P4", 32 * 1024 * 1024, /8 inch \(ESP32-P4 before v3\.0\)/, "supported"],
   ["waveshare_touch_lcd_8_rev3", "ESP32-P4", 32 * 1024 * 1024, /8 inch \(ESP32-P4 v3\.1 or newer, experimental\)/],
+  ["waveshare_4b", "ESP32-P4", 32 * 1024 * 1024, /86 Panel \(ESP32-P4 before v3\.0\)/, "supported"],
+  ["waveshare_4b_rev3", "ESP32-P4", 32 * 1024 * 1024, /86 Panel \(ESP32-P4 v3\.1 or newer\)/, "supported"],
   ["waveshare_touch_lcd_5", "ESP32-P4", 32 * 1024 * 1024, /5 inch \(ESP32-P4 before v3\.0\)/],
-  ["waveshare_touch_lcd_5_rev3", "ESP32-P4", 32 * 1024 * 1024, /5 inch \(ESP32-P4 v3\.1 or newer, experimental\)/],
-  ["waveshare_touch_lcd_7b", "ESP32-P4", 32 * 1024 * 1024, /before v3\.0/],
-  ["waveshare_touch_lcd_7b_rev3", "ESP32-P4", 32 * 1024 * 1024, /7B-C \(ESP32-P4 v3\.1 or newer, experimental\)/],
-  ["guition_jc8012p4a1_v3", "ESP32-P4", 16 * 1024 * 1024, /JC8012P4A1 V3 \(experimental\)/],
+  ["waveshare_touch_lcd_5_rev3", "ESP32-P4", 32 * 1024 * 1024, /5 inch \(ESP32-P4 v3\.1 or newer\)/, "supported"],
+  ["waveshare_touch_lcd_7b", "ESP32-P4", 32 * 1024 * 1024, /before v3\.0/, "supported"],
+  ["waveshare_touch_lcd_7b_rev3", "ESP32-P4", 32 * 1024 * 1024, /7B-C \(ESP32-P4 v3\.1 or newer\)/, "supported"],
+  ["guition_jc8012p4a1_v3", "ESP32-P4", 16 * 1024 * 1024, /JC8012P4A1 V3 \(ESP32-P4 v3\.1 or newer\)/, "supported"],
+  ["guition_jc1060p470c_v3", "ESP32-P4", 16 * 1024 * 1024, /JC1060P470C V3 \(ESP32-P4 v3\.1 or newer, experimental\)/],
   ["waveshare_touch_lcd_10_1_rev3", "ESP32-P4", 32 * 1024 * 1024, /10\.1 inch \(ESP32-P4 v3\.1 or newer, experimental\)/],
-  ["guition_jc1060p470c_v2", "ESP32-P4", 16 * 1024 * 1024, /V2 \(New Panel\)/],
-  ["guition_jc4880p443_portrait", "ESP32-P4", 16 * 1024 * 1024, /JC4880P443/],
-  ["waveshare_s3_touch_lcd_4b", "ESP32-S3", 16 * 1024 * 1024, /ESP32-S3 Touch LCD 4B/],
-  ["golden_security_gs_t3e_v2", "ESP32-S3", 16 * 1024 * 1024, /GS-T3E v2 \(PCB v2\.3\)/],
+  ["guition_jc1060p470c_v2", "ESP32-P4", 16 * 1024 * 1024, /V2 \(New Panel\)/, "supported"],
+  ["guition_jc4880p443_portrait", "ESP32-P4", 16 * 1024 * 1024, /JC4880P443C_I_W \(ESP32-P4 before v3\.0\)/, "supported"],
+  ["guition_jc4880p443_portrait_rev3", "ESP32-P4", 16 * 1024 * 1024, /JC4880P443C_I_W \(ESP32-P4 v3\.1 or newer\)/, "supported"],
+  ["waveshare_s3_touch_lcd_4b", "ESP32-S3", 16 * 1024 * 1024, /ESP32-S3 Touch LCD 4B/, "supported"],
+  ["golden_security_gs_t3e_v2", "ESP32-S3", 16 * 1024 * 1024, /GS-T3E v2 \(PCB v2\.3\)/, "supported"],
+  ["golden_security_gs_t3e_v24", "ESP32-S3", 16 * 1024 * 1024, /GS-T3E v2\.4 \(PCB v2\.4\)/],
+  ["panlee_zx3d95ce01s", "ESP32-S3", 16 * 1024 * 1024, /ZX3D95CE01S \(V12\)/],
+  ["guition_jc1060f570c", "ESP32-S31", 16 * 1024 * 1024, /JC1060F570C \(ESP32-S31, 7 inch, experimental\)/],
 ]) {
   const device = DEVICE_PROFILES.find((candidate) => candidate.key === key);
   assert.ok(device, `Missing installer profile ${key}.`);
@@ -149,6 +170,10 @@ assert.deepEqual(assertSupportedEspRomChip({ chipId: 9, chipName: "ESP32-S3", se
   chipId: 9,
   chipFamily: "ESP32-S3",
 });
+assert.deepEqual(assertSupportedEspRomChip({ chipId: 32, chipName: "ESP32-S31", secureDownloadMode: false }), {
+  chipId: 32,
+  chipFamily: "ESP32-S31",
+});
 assert.throws(
   () => assertSupportedEspRomChip({ chipId: 0x46b6b8de, chipName: "ESP32-S3", secureDownloadMode: false }),
   /Unsupported ESP ROM chip ID/,
@@ -168,14 +193,19 @@ assert.throws(
 
 const sketchProfiles = read("sketch.yaml");
 const releaseTargets = DEVICE_PROFILES;
-assert.equal(releaseTargets.length, 23, "The explicit 4.3-inch, 5-inch, 7B, 8-inch, 10.1 and JC8012 silicon choices need separate release builds.");
+assert.equal(releaseTargets.length, 36, "The explicit 4B, 4.3-inch, 5-inch, 7-inch, 7B, 8-inch, 10.1, CrowPanel, JC1060 V3, JC4880 and JC8012 silicon choices, the ESP32-S31 JC1060F570C and the ESP32-S3 7-inch and 7B need separate release builds.");
 for (const target of releaseTargets) {
   const escapedProfile = target.buildProfile.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const match = sketchProfiles.match(new RegExp(`^  ${escapedProfile}:\\r?\\n    fqbn: ([^\\r\\n]+)$`, "m"));
   assert.ok(match, `Missing sketch profile ${target.buildProfile}.`);
-  const expectedBoard = target.chipFamily === "ESP32-S3" ? "esp32s3" : "esp32p4|m5stack_tab5";
+  const expectedBoard = target.chipFamily === "ESP32-S3" ? "esp32s3"
+    : target.chipFamily === "ESP32-S31" ? "esp32s31" : "esp32p4|m5stack_tab5";
   assert.match(match[1], new RegExp(`esp32:esp32:(?:${expectedBoard}):`));
-  assert.match(match[1], new RegExp(`FlashSize=${target.flashSize / (1024 * 1024)}M(?:,|$)`));
+  // arduino-esp32 4.0.0 has no flash size menu for the ESP32-S31; the build
+  // passes its 16 MB as a property (test-new-device-profile-integration).
+  if (target.chipFamily !== "ESP32-S31") {
+    assert.match(match[1], new RegExp(`FlashSize=${target.flashSize / (1024 * 1024)}M(?:,|$)`));
+  }
 }
 assert.match(sketchProfiles, /^  waveshare_7b:[\s\S]*?ChipVariant=prev3$/m);
 assert.match(sketchProfiles, /^  waveshare_7b_rev3:\r?\n    fqbn: [^\r\n]*ChipVariant=postv3\r?$/m);
@@ -190,7 +220,10 @@ assert.match(sketchProfiles, /^  waveshare_8_rev3:\r?\n    fqbn: [^\r\n]*ChipVar
 assert.match(sketchProfiles, /^  waveshare_5:\r?\n    fqbn: [^\r\n]*ChipVariant=prev3\r?$/m);
 assert.match(sketchProfiles, /^  waveshare_5_rev3:\r?\n    fqbn: [^\r\n]*ChipVariant=postv3\r?$/m);
 
-const firmwareWorkflowKeys = [...read(".github/workflows/firmware.yml").matchAll(/^\s+key:\s+([a-z0-9_]+)\s*$/gm)]
+// Candidates (publish: false, candidate: true) are CI test builds without an
+// installer entry; test-ci-candidate-profile covers them.
+const firmwareWorkflowKeys = [...read(".github/workflows/firmware.yml")
+  .matchAll(/^\s+key:\s+([a-z0-9_]+)\s*\n(?:(?!\s+- label:).*\n)*?\s+publish: true\s*$/gm)]
   .map((match) => match[1]);
 const releaseWorkflow = read(".github/workflows/firmware.yml");
 assert.deepEqual(
@@ -221,13 +254,34 @@ assert.match(packageSource, /const otaSlotSize = 0x680000;/);
 
 const releaseIndex = buildReleaseIndex(fixtureRelease());
 assert.equal(releaseIndex.tag, "v0.6.5");
-assert.equal(releaseIndex.devices.length, 23);
+assert.equal(releaseIndex.devices.length, 36);
 for (const device of releaseIndex.devices) {
   const names = releaseAssetNames("v0.6.5", device.key);
   assert.equal(device.update.file, names.update);
   assert.equal(device.factory.file, names.factory);
-  assert.equal(device.factory.size, device.flashSize);
+  assert.equal(device.factory.size, 16 * 1024 * 1024, "16 MB on every panel, also with 32 MB flash");
   assert.ok(device.update.size <= APP_SLOTS[0].size);
+}
+// The images up to v0.9.11 were padded to the whole flash: the site is published
+// with them until the next release is out, and a downloaded one still flashes.
+assert.equal(FACTORY_IMAGE_SIZE, 16 * 1024 * 1024);
+assert.ok(isFactoryImageSize(32 * 1024 * 1024, 32 * 1024 * 1024) && isFactoryImageSize(16 * 1024 * 1024, 32 * 1024 * 1024));
+assert.ok(!isFactoryImageSize(32 * 1024 * 1024, 16 * 1024 * 1024) && !isFactoryImageSize(8 * 1024 * 1024, 32 * 1024 * 1024));
+// The site keeps a factory image packed; what the installer flashes is the
+// release's file, byte for byte. A server that unpacks it on the way is fine.
+{
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "hometiles-packed-"));
+  const image = Buffer.alloc(FACTORY_IMAGE_SIZE, 0xff);
+  for (let i = 0; i < 6_000_000; i += 1) image[0x10000 + i] = (i * 2654435761) >>> 24;
+  const file = "hometiles_v0.6.5_m5stacks_tab5_factory.bin";
+  fs.writeFileSync(path.join(directory, file), image);
+  await packForSite({ file }, directory);
+  assert.deepEqual(fs.readdirSync(directory), [`${file}.gz`], "only the packed file goes on the site");
+  const packed = fs.readFileSync(path.join(directory, `${file}.gz`));
+  assert.ok(packed.length < 7_000_000, `${packed.length} bytes`);
+  for (const sent of [packed, image]) assert.ok(image.equals(Buffer.from(await unpackGzip(new Response(sent)))));
+  await assert.rejects(unpackGzip(new Response(packed.subarray(0, packed.length - 100))), "a cut download is an error");
+  fs.rmSync(directory, { recursive: true });
 }
 const waveshare7bPre = releaseIndex.devices.find(
   (device) => device.key === "waveshare_touch_lcd_7b",
@@ -318,7 +372,7 @@ for (const revision of [0, 200, 300, 400]) {
 
 const fullPublication = selectDevicesForPublication(releaseIndex);
 assert.equal(fullPublication.partial, false);
-assert.equal(fullPublication.devices.length, 23);
+assert.equal(fullPublication.devices.length, 36);
 const localPublication = selectDevicesForPublication(releaseIndex, "guition_esp32_4848s040");
 assert.equal(localPublication.partial, true);
 assert.deepEqual(localPublication.devices.map((device) => device.key), ["guition_esp32_4848s040"]);
@@ -338,11 +392,12 @@ assert.throws(
 const legacy7bRelease = fixtureRelease("v0.6.7");
 legacy7bRelease.assets = legacy7bRelease.assets.filter(
   (asset) => !asset.name.includes("_waveshare_touch_lcd_7b_rev3") &&
-    !asset.name.includes("_guition_jc4880p443_portrait"),
+    !asset.name.includes("_guition_jc4880p443_portrait") &&
+    !asset.name.includes("_guition_jc1060p470c_v3"),
 );
 assert.throws(() => buildReleaseIndex(legacy7bRelease), /waveshare_touch_lcd_7b_rev3/);
 const legacy7bIndex = buildReleaseIndex(legacy7bRelease, { allowMissingProfiles: true });
-assert.equal(legacy7bIndex.devices.length, 21);
+assert.equal(legacy7bIndex.devices.length, 32);
 assert.equal(
   legacy7bIndex.devices.some((device) => device.key === "waveshare_touch_lcd_7b"),
   true,
@@ -355,9 +410,14 @@ assert.equal(
 );
 const previousRelease = fixtureRelease("v0.6.7");
 const pendingDeviceKeys = new Set([
+  "guition_jc1060p470c_v3",
   "waveshare_touch_lcd_4_3",
   "waveshare_touch_lcd_4_3_rev3",
   "waveshare_touch_lcd_8_rev3",
+  "waveshare_4b_rev3",
+  "waveshare_touch_lcd_7_rev3",
+  "elecrow_crowpanel_10_1_rev3",
+  "guition_jc4880p443_portrait_rev3",
   "waveshare_touch_lcd_5",
   "waveshare_touch_lcd_5_rev3",
   "waveshare_touch_lcd_7b",
@@ -369,6 +429,13 @@ const pendingDeviceKeys = new Set([
   "waveshare_s3_touch_lcd_4",
   "waveshare_s3_touch_lcd_4b",
   "golden_security_gs_t3e_v2",
+  "golden_security_gs_t3e_v24",
+  "elecrow_crowpanel_10_1",
+  "elecrow_crowpanel_10_1_v10",
+  "panlee_zx3d95ce01s",
+  "guition_jc1060f570c",
+  "waveshare_s3_touch_lcd_7",
+  "waveshare_s3_touch_lcd_7b",
 ]);
 previousRelease.assets = previousRelease.assets.filter(
   (asset) =>
@@ -382,14 +449,14 @@ assert.throws(
   "The normal release contract must still require every configured profile.",
 );
 const previousReleaseIndex = buildReleaseIndex(previousRelease, { allowMissingProfiles: true });
-assert.equal(previousReleaseIndex.devices.length, 9);
+assert.equal(previousReleaseIndex.devices.length, 10);
 assert.deepEqual(
   previousReleaseIndex.devices.map((device) => device.key).filter((key) => pendingDeviceKeys.has(key)),
   [],
 );
 const previousReleasePublication = selectDevicesForPublication(previousReleaseIndex);
 assert.equal(previousReleasePublication.partial, true);
-assert.equal(previousReleasePublication.devices.length, 9);
+assert.equal(previousReleasePublication.devices.length, 10);
 assert.throws(
   () => selectDevicesForPublication(previousReleaseIndex, "waveshare_touch_lcd_7b"),
   /has no complete firmware pair/,
@@ -398,13 +465,15 @@ assert.throws(
 const beforeLcd4Release = fixtureRelease("v0.6.9");
 const lcd4AssetNames = Object.values(releaseAssetNames("v0.6.9", waveshareS3Lcd4.key));
 const jc4880AssetNames = Object.values(releaseAssetNames("v0.6.9", "guition_jc4880p443_portrait"));
+const jc1060V3AssetNames = Object.values(releaseAssetNames("v0.6.9", "guition_jc1060p470c_v3"));
 beforeLcd4Release.assets = beforeLcd4Release.assets.filter(
-  (asset) => !lcd4AssetNames.includes(asset.name) && !jc4880AssetNames.includes(asset.name),
+  (asset) => !lcd4AssetNames.includes(asset.name) &&
+    !jc4880AssetNames.includes(asset.name) && !jc1060V3AssetNames.includes(asset.name),
 );
 const beforeLcd4Publication = selectDevicesForPublication(
   buildReleaseIndex(beforeLcd4Release, { allowMissingProfiles: true }),
 );
-assert.equal(beforeLcd4Publication.devices.length, 21);
+assert.equal(beforeLcd4Publication.devices.length, 33);
 assert.equal(beforeLcd4Publication.partial, true);
 assert.equal(beforeLcd4Publication.devices.some((device) => device.key === waveshareS3Lcd4.key), false);
 assert.throws(
@@ -762,62 +831,51 @@ assert.ok(
   "Firmware must download and verify before any flash erase or write.",
 );
 
-const installerDocs = read("docs/installer.md");
-assert.match(installerDocs, /class="ht-installer-form"/);
-assert.match(installerDocs, /id="installer-firmware-source"/);
-assert.match(installerDocs, /Local HomeTiles \.bin file/);
-assert.match(installerDocs, /id="installer-firmware-file"[^>]*type="file"/);
-// The flasher sits in the installation's first step card (user 2026-10-14):
-// plain names, the card numbers the step.
-assert.match(installerDocs, /<label id="installer-device-label" class="ht-installer-section-heading" for="installer-device">Device<\/label>/);
-for (const label of ["Firmware", "Mode", "Check", "Flash"]) {
-  assert.match(installerDocs, new RegExp(`class="ht-installer-section-heading"[^>]*>${label}<`));
+// The flasher is step 2 of the start page; its script finds the controls by
+// their ids.
+const startPage = read("website/start/index.html");
+assert.match(startPage, /data-hometiles-installer/);
+for (const id of [...installerSource.matchAll(/root\.querySelector\("#(installer-[a-z-]+)"\)/g)].map((match) => match[1])) {
+  assert.ok(startPage.includes(`id="${id}"`), `The start page has no #${id}.`);
 }
-assert.match(installerDocs, /<strong>Update<\/strong>/);
-assert.match(installerDocs, /<strong>First install \/ factory reset<\/strong>/);
-assert.match(installerDocs, /id="installer-progress-panel" class="ht-installer-progress" hidden/);
-assert.match(installerDocs, /id="installer-phase"/);
-assert.match(installerDocs, /id="installer-progress-text">0%/);
-assert.match(installerDocs, /id="installer-log-panel" class="ht-installer-log-panel" hidden/);
-assert.match(installerDocs, /aria-label="Copy flash log to clipboard"/);
-assert.doesNotMatch(installerDocs, /Download log|Show flash log|installer-download-log|installer-log-details/);
-assert.match(installerDocs, /role="log" aria-label="Installer flash log"/);
-assert.doesNotMatch(installerDocs, /writes both application slots|Writing both app slots|cover both slots/);
-assert.doesNotMatch(installerDocs, /ht-installer-(?:grid|step|step-number|heading|kicker)/);
-assert.doesNotMatch(installerDocs, /<strong>Update\s+—/);
-assert.doesNotMatch(installerDocs, /<strong>Factory\s*\//);
-assert.doesNotMatch(installerDocs, /Lokaler|Veröffentlichung|Gerät auswählen|gültigen Werte/);
-assert.match(installerDocs, /Select the exact model printed on the device or rear label/);
-assert.doesNotMatch(installerDocs, /Choose the right mode|\| Mode \| Use it for \| Local data \|/);
-// One installation page: four step cards, the flasher in the first.
-for (const [id, heading] of [["browser-installer", "Flash the firmware"], ["install-the-bridge", "Install the Bridge"],
-  ["set-up-the-display", "Set up the display"], ["add-your-tiles", "Add your tiles"]]) {
-  assert.ok(installerDocs.includes(`## ${heading} { #${id} }`), `Missing installation step ${heading}.`);
+assert.match(startPage, /id="installer-firmware-file"[^>]*accept="\.bin/);
+assert.match(startPage, /name="installer-mode" value="factory" checked>First install</);
+assert.match(startPage, /name="installer-mode" value="update">Update</);
+assert.match(startPage, /Erases everything on the ESP32/);
+assert.match(startPage, /id="installer-progress-panel" hidden/);
+assert.match(startPage, /id="installer-log-panel" hidden/);
+assert.match(startPage, /aria-label="Copy flash log to clipboard"/);
+assert.match(startPage, /role="log" aria-label="Installer flash log"/);
+for (const id of ["yours", "flash", "connect", "tiles"]) assert.ok(startPage.includes(`id="${id}"`), `The start page has no step #${id}.`);
+// Every installer profile is a choice there.
+{
+  const check = spawnSync(process.execPath, [path.join(repositoryRoot, "website/make-devices.mjs"), "--check"], { encoding: "utf8" });
+  assert.equal(check.status, 0, check.stderr);
 }
-assert.match(installerDocs, /\[exact device\]\(index\.md#device-support\)/);
-// Manual flashing and its problems moved to the Advanced setup page.
+// The addresses of the old docs send on to these steps.
+const siteHooks = read("website/hooks.py");
+for (const [page, target] of [["installer.md", "index.md#yours"], ["flashing.md", "index.md#yours"], ["home-assistant-setup.md", "index.md#connect"]]) {
+  assert.ok(siteHooks.includes(`"${page}": "${target}"`), `${page} no longer sends on.`);
+  assert.ok(fs.existsSync(path.join(repositoryRoot, "docs", page)));
+}
+// Manual flashing and its problems are on the Advanced setup page.
 const advancedDocs = read("docs/advanced-setup.md");
-for (const heading of ["Manual Flashing { #manual-flashing }", "Flashing Problems { #flashing-problems }"]) {
-  assert.ok(advancedDocs.includes(`## ${heading}`), `Missing advanced section ${heading}.`);
+for (const anchor of ["manual-flashing", "flashing-problems"]) {
+  assert.ok(advancedDocs.includes(`{ #${anchor} }`), `Missing advanced section ${anchor}.`);
 }
 assert.match(advancedDocs, /write-flash --erase-all 0x0/);
 assert.match(advancedDocs, /chip-id/);
-assert.match(advancedDocs, /7B and 10\.1 `_rev3` images and the Guition JC8012P4A1 V3 image are for v3\.1 and newer, including v3\.2/);
 assert.doesNotMatch(advancedDocs, /exact v3\.1 only|v3\.2 or newer are not supported/);
-assert.doesNotMatch(installerDocs, /Local test before publication|Update safety and partition details/);
-assert.doesNotMatch(installerDocs, /manual flashing guide\]\(flashing\.md\)/);
 
 const overviewDocs = read("docs/index.md");
-assert.match(overviewDocs, /href="installer\/#browser-installer"/);
-assert.match(overviewDocs, /\[Open online flasher\]\(installer\.md#browser-installer\)/);
 assert.match(overviewDocs, /### ESP32-P4/);
 assert.match(overviewDocs, /### ESP32-S3/);
-assert.match(read("docs/home-assistant-setup.md"), /\(installer\.md#install-the-bridge\)\{data-docs-redirect=""\}/);
-assert.doesNotMatch(read("docs/home-assistant-setup.md"), /\(flashing\.md(?:#[^)]*)?\)/);
+const noteIds = [...overviewDocs.matchAll(/class="ht-device-note" id="([^"]+)"/g)].map((match) => match[1]);
+assert.equal(new Set(noteIds).size, noteIds.length, "Two panels share one support note.");
 
 const updatingDocs = read("docs/updating.md");
-assert.match(updatingDocs, /inactive application slot/);
-assert.match(updatingDocs, /previously selected application bootable/);
+assert.match(updatingDocs, /A stopped update leaves the old version in place/);
+assert.match(updatingDocs, /\*\*not\*\* the `_factory\.bin`/);
 
 const installerStyles = read("docs/stylesheets/extra.css");
 const installerStyleStart = installerStyles.indexOf("Browser firmware installer");
@@ -835,22 +893,19 @@ assert.doesNotMatch(installerStylesOnly, /radial-gradient|ht-installer-grid|ht-i
 assert.match(installerStylesOnly, /\.ht-installer-log-panel pre\s*\{[\s\S]*?max-height:\s*14rem/);
 
 const docsNavigation = read("mkdocs.yml");
-assert.equal(
-  [...docsNavigation.matchAll(/^\s+- Installation:\s*installer\.md\s*$/gm)].length,
-  1,
-  "The sidebar must contain one clear flashing entry.",
-);
-assert.doesNotMatch(docsNavigation, /Manual flashing:|Supported devices:|Browser Firmware Installer:/);
-assert.match(docsNavigation, /- Release Notes: releases\/index\.md/);
+// Flashing has one place, the start page; the old page only sends on there.
+assert.doesNotMatch(docsNavigation, /:\s*(?:installer|flashing|home-assistant-setup|index)\.md/);
+assert.match(docsNavigation, /- Release notes: releases\/index\.md/);
+assert.match(docsNavigation, /- website\/hooks\.py/);
 assert.doesNotMatch(docsNavigation, /navigation\.expand/);
 for (const match of docsNavigation.matchAll(/^\s+- (?:[^:\r\n]+):\s+([^\s#]+\.md)\s*$/gm)) {
+  if (match[1] === "panels.md") continue; // made from index.md (website/hooks.py)
   assert.ok(fs.existsSync(path.join(repositoryRoot, "docs", match[1])), `Missing nav target ${match[1]}.`);
 }
 
 const screensaverDocs = read("docs/screensaver.md");
-assert.match(screensaverDocs, /baseline \(non-progressive\) JPEG/);
-assert.match(screensaverDocs, /RGB\/sRGB/);
-assert.match(screensaverDocs.replace(/\*\*/g, ""), /longest edge at 1920 pixels/);
-assert.match(screensaverDocs, /index\.md#device-support/);
+assert.match(screensaverDocs, /"baseline"\) JPEG, not a progressive one/);
+assert.match(screensaverDocs, /RGB colors, not CMYK/);
+assert.match(screensaverDocs, /at most 1920 pixels/);
 
 console.log("Browser installer contract tests passed.");

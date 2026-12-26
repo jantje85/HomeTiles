@@ -1,3 +1,4 @@
+#include "src/ui/shared/drag_frames.h"
 #include "src/ui/popups/device/device_popup.h"
 #include "src/ui/popups/vacuum/vacuum_popup.h"
 
@@ -34,6 +35,7 @@
 #include "src/ui/popups/sensor/sensor_popup.h"
 #include "src/ui/popups/weather/weather_popup.h"
 #include "src/ui/shared/command_pacer.h"
+#include "src/ui/shared/time_window.h"
 #include "src/ui/shared/title_label.h"
 #include "src/ui/shared/tone_color.h"
 #include "src/ui/shared/ui_pulse.h"
@@ -99,6 +101,9 @@ struct Popup {
   bool fan_moved = false;
   lv_point_t fan_press = {0, 0};
   uint8_t fan_drag = 0;
+  // Where the finger put the fill's end, in pixels from the bottom, -1
+  // without: shown while it reads as the percentage (fan_percent_at).
+  int32_t fan_finger = -1;
   uint8_t fan_hold = 0;
   uint32_t fan_hold_until = 0;
   // Three tones like the Light popup (user 02.10.): the card, the circle fill
@@ -130,6 +135,7 @@ struct CodeEntry {
   // The Bridge's block after too many wrong codes, for this entity.
   String lockout_entity;
   uint32_t lockout_until = 0;
+  uint32_t lockout_ms = 0;
   lv_timer_t* lockout_timer = nullptr;
 } g_code;
 
@@ -141,7 +147,9 @@ struct LastCommand {
   bool from_tile = false;
 } g_last;
 
-bool time_before(uint32_t until) { return until && static_cast<int32_t>(until - millis()) > 0; }
+// Whether a window of this length that ends at `until` still runs
+// (time_window.h: an end that passed long ago never counts again).
+bool time_before(uint32_t until, uint32_t length_ms) { return time_window::active(until, millis(), length_ms); }
 
 int content_width() { return popup_layout::kCardWidth - 2 * lv_obj_get_style_pad_top(pop.card, LV_PART_MAIN); }
 int content_height() { return popup_layout::kCardHeight - 2 * lv_obj_get_style_pad_top(pop.card, LV_PART_MAIN); }
@@ -278,7 +286,7 @@ lv_obj_t* value_label(const char* value) {
 }
 
 const char* hint_text(const Detail& d) {
-  if (time_before(pop.notice_until)) return pop.notice.c_str();
+  if (time_before(pop.notice_until, kNoticeMs)) return pop.notice.c_str();
   // An unavailable entity says so in its value; the Bridge reports no
   // unlock/disarm permission for it, so "unlock is off" would be wrong.
   if (d.valid && !d.available) return nullptr;
@@ -311,7 +319,7 @@ void set_notice(const char* value) {
 
 void lock_open_tapped(lv_event_t*) {
   const ui_theme::SurfaceScope popup_scope = popup_surface::scope();
-  if (time_before(pop.open_confirm_until)) {
+  if (time_before(pop.open_confirm_until, kOpenConfirmMs)) {
     pop.open_confirm_until = 0;
     device_request(pop.target, "open", false);
     return;
@@ -409,8 +417,8 @@ void build_lock(const Detail& d, const Visual& v) {
     }
   }
   if (!can_open) return;
-  const bool done = time_before(pop.open_done_until);
-  const bool confirm = !done && time_before(pop.open_confirm_until);
+  const bool done = time_before(pop.open_done_until, kOpenDoneMs);
+  const bool confirm = !done && time_before(pop.open_confirm_until, kOpenConfirmMs);
   const bool at_open = device_detail::is(d, "open") || device_detail::is(d, "opening");
   const char* label = done ? text(DeviceLabel::DoorOpen)
                     : confirm ? text(DeviceLabel::ReallyOpen)
@@ -571,7 +579,7 @@ bool fan_held(uint8_t& value) {
     value = pop.fan_drag;
     return true;
   }
-  if (!time_before(pop.fan_hold_until)) return false;
+  if (!time_before(pop.fan_hold_until, kRemoteBlockMs)) return false;
   value = pop.fan_hold;
   return true;
 }
@@ -592,6 +600,11 @@ String fan_value_text(const Detail& d, bool on, int percentage) {
   return device_visual::fan_level_text(device_detail::fan_speed_count(d), percentage);
 }
 
+// The Light popup's brightness logic: 1 % at the bottom, 100 % at the top.
+int fan_percent_at(int32_t up, int32_t height) {
+  return std::max(1, std::min(100, static_cast<int>(lroundf(static_cast<float>(up) / height * 100))));
+}
+
 void set_fan_fill(const Detail& d, int percentage) {
   if (pop.fan_value) {
     lv_label_set_text(pop.fan_value, fan_value_text(d, percentage > 0, percentage).c_str());
@@ -608,6 +621,7 @@ void set_fan_fill(const Detail& d, int percentage) {
   if (!pop.fan_fill || !pop.fan_track) return;
   const int h = lv_obj_get_height(pop.fan_track);
   int fill = h * percentage / 100;
+  if (h > 0 && pop.fan_finger >= 0 && pop.fan_finger <= h && fan_percent_at(pop.fan_finger, h) == percentage) fill = pop.fan_finger;
   if (fill < track_radius() * 2) fill = track_radius() * 2;
   lv_obj_set_size(pop.fan_fill, track_w(), fill);
   lv_obj_set_y(pop.fan_fill, h - fill);
@@ -637,8 +651,8 @@ uint8_t fan_level_at(lv_obj_t* track, const Detail& d) {
     const int speed = std::max(1, std::min(count, static_cast<int>(share * count) + 1));
     return static_cast<uint8_t>(device_detail::fan_percentage_of(d, speed));
   }
-  // The Light popup's brightness logic: 1 % at the bottom, 100 % at the top.
-  return static_cast<uint8_t>(std::max(1, std::min(100, static_cast<int>(lroundf(share * 100)))));
+  pop.fan_finger = LV_CLAMP(0, area.y2 - point.y, h);
+  return static_cast<uint8_t>(fan_percent_at(area.y2 - point.y, h));
 }
 
 void on_fan_track(lv_event_t* e) {
@@ -673,7 +687,9 @@ void on_fan_track(lv_event_t* e) {
       const int dx = point.x - pop.fan_press.x, dy = point.y - pop.fan_press.y;
       pop.fan_moved = dx * dx + dy * dy >= kDragThreshold * kDragThreshold;
     }
+    const int32_t before = pop.fan_finger;
     const uint8_t value = fan_level_at(track, d);
+    if (pop.fan_finger != before && value == pop.fan_drag) set_fan_fill(d, value);
     if (value != pop.fan_drag || code == LV_EVENT_PRESSED) {
       pop.fan_drag = value;
       set_fan_fill(d, value);
@@ -875,7 +891,7 @@ void build_fan(const Detail& d) {
   // fixed speeds, or the Light popup's simple switch for a fan without speeds.
   int h = track_h();
   int track_y = popup_layout::kBodyY + (popup_layout::kBodyHeight - h) / 2;
-  if (time_before(pop.notice_until)) {
+  if (time_before(pop.notice_until, kNoticeMs)) {
     lv_obj_t* label = hint(popup_layout::kValueY + popup_layout::kValueHeight, pop.notice.c_str());
     lv_obj_update_layout(label);
     const int below = lv_obj_get_y(label) + lv_obj_get_height(label) + popup_layout::scale(16);
@@ -896,6 +912,7 @@ void build_fan(const Detail& d) {
     lv_obj_set_style_opa(pop.fan_track, LV_OPA_30, 0);
   } else {
     lv_obj_add_flag(pop.fan_track, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_PRESS_LOCK));
+    drag_frames::attach(pop.fan_track);
     for (const lv_event_code_t code :
          {LV_EVENT_PRESSED, LV_EVENT_PRESSING, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST, LV_EVENT_CLICKED}) {
       lv_obj_add_event_cb(pop.fan_track, on_fan_track, code, nullptr);
@@ -1145,7 +1162,7 @@ void open_for(const DevicePopupTarget& target) {
 void clear_code() { pin_access::secureClear(g_code.code, sizeof(g_code.code)); }
 
 bool locked_out() {
-  return g_code.lockout_entity == g_code.target.entity && time_before(g_code.lockout_until);
+  return g_code.lockout_entity == g_code.target.entity && time_before(g_code.lockout_until, g_code.lockout_ms);
 }
 
 void show_lockout() {
@@ -1177,7 +1194,8 @@ void lockout_timer_cb(lv_timer_t*) {
 
 void start_lockout(int seconds) {
   g_code.lockout_entity = g_code.target.entity;
-  g_code.lockout_until = millis() + static_cast<uint32_t>(std::max(1, seconds)) * 1000;
+  g_code.lockout_ms = static_cast<uint32_t>(std::max(1, seconds)) * 1000;
+  g_code.lockout_until = millis() + g_code.lockout_ms;
   if (!g_code.lockout_timer) g_code.lockout_timer = lv_timer_create(lockout_timer_cb, 1000, nullptr);
   show_lockout();
 }

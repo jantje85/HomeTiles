@@ -9,9 +9,7 @@ struct TopicSettings {
 };
 
 enum class TopicKey : uint8_t {
-  SENSOR_OUT = 0,
-  SENSOR_IN,
-  SENSOR_SOC,
+  SENSOR_SOC = 0,
   SCENE_CMND,
   LIGHT_CMND,
   SWITCH_CMND,
@@ -23,7 +21,6 @@ enum class TopicKey : uint8_t {
   STAT_CONN,
   STAT_IP,
   TELE_UP,
-  HA_WOHN_TEMP,
   DISPLAY_BRIGHTNESS_CMND,
   DISPLAY_BRIGHTNESS_STAT,
   SCREENSAVER_BRIGHTNESS_CMND,
@@ -51,12 +48,37 @@ enum class TopicKey : uint8_t {
   ASSIST_AUDIO_STAT,
   // On-panel wake word detections (wake word profiles only publish).
   ASSIST_WAKE_STAT,
+  // Voice timer requests (touch presets, pause, +1 min) to the Bridge
+  // (voice_timer_contract.h).
+  ASSIST_TIMER_STAT,
+  // The status card's messages from Home Assistant and their dismissals
+  // (panel_message_contract.h).
+  MESSAGES_CMND,
+  MESSAGES_STAT,
   // Home Assistant's theme and rotation selects (capabilities
   // display_theme, display_rotation).
   DISPLAY_THEME_CMND,
   DISPLAY_THEME_STAT,
   DISPLAY_ROTATION_CMND,
   DISPLAY_ROTATION_STAT,
+  // The screensaver from Home Assistant (#176, capability
+  // screensaver_control): show it now or end it (back to Home); its state is
+  // the View state's mode. Its time and Back to Home's like sleep_mains.
+  SCREENSAVER_CMND,
+  SCREENSAVER_AFTER_CMND,
+  SCREENSAVER_AFTER_STAT,
+  HOME_AFTER_CMND,
+  HOME_AFTER_STAT,
+  // An open popup's closing time (capability popup_close), like home_after.
+  POPUP_AFTER_CMND,
+  POPUP_AFTER_STAT,
+  // The night mode (#75, capability night_mode): its settings as one JSON
+  // object; a command holds the fields to change.
+  NIGHT_MODE_CMND,
+  NIGHT_MODE_STAT,
+  // The Audio page's speakers and the sounds they play (audio_out.h): panel
+  // -> Bridge requests, not retained.
+  SOUND_STAT,
   COUNT
 };
 
@@ -69,12 +91,13 @@ public:
   const String& haPrefix() const { return ha_prefix_; }
 
 private:
+  // No domain under the Home Assistant state prefix: the fixed routes run
+  // before the tile routes and would swallow a tile's entity states.
   enum class TopicDomain : uint8_t {
     Sensor,
     Command,
     State,
-    Telemetry,
-    HaStatestream
+    Telemetry
   };
 
   struct TopicDescriptor {

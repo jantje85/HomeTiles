@@ -23,6 +23,7 @@
 #include "src/devices/common/p4_dsi_camera_presenter.h"
 #include "src/devices/common/p4_dsi_cpu_rotate.h"
 #include "src/devices/common/p4_dsi_ui_ppa.h"
+#include "src/devices/common/p4_dsi_writeback.h"
 #include "src/devices/waveshare_touch_lcd_5/dsi_driver/vendor/gt911.h"
 #include "src/devices/waveshare_touch_lcd_5/dsi_driver/vendor/i2c.h"
 #include "src/devices/waveshare_touch_lcd_5/dsi_driver/waveshare_p4_dsi_board_select.h"
@@ -122,6 +123,9 @@ bool IRAM_ATTR on_color_trans_done(esp_lcd_panel_handle_t, esp_lcd_dpi_panel_eve
 }
 
 bool IRAM_ATTR on_refresh_done(esp_lcd_panel_handle_t, esp_lcd_dpi_panel_event_data_t*, void*) {
+  // When the panel read its frame: the waits before narrow writes
+  // (p4_dsi_readout.h).
+  p4_dsi_readout::noteRefresh();
   if (!g_refresh_done) {
     return false;
   }
@@ -282,16 +286,7 @@ void mark_dirty_rect(int32_t x, int32_t y, int32_t w, int32_t h) {
 }
 
 void flush_framebuffer_rect(const uint16_t* fb, int32_t x, int32_t y, int32_t w, int32_t h) {
-  if (!fb || w <= 0 || h <= 0) {
-    return;
-  }
-
-  const size_t stride = panel_cfg.width;
-  const size_t row_bytes = static_cast<size_t>(w) * sizeof(uint16_t);
-  for (int32_t row = 0; row < h; ++row) {
-    flush_cache_for_dma(fb + (static_cast<size_t>(y + row) * stride) + static_cast<size_t>(x),
-                        row_bytes);
-  }
+  p4_dsi_writeback::rect(fb, panel_cfg.width, x, y, w, h, flush_cache_for_dma);
 }
 
 void copy_rect_to_fb(uint16_t* dst, int32_t x, int32_t y, int32_t w, int32_t h,
@@ -368,9 +363,16 @@ bool write_physical_to_panel(int32_t x, int32_t y, int32_t w, int32_t h, const u
     return false;
   }
 
+  // A narrow area (a dragged control) waits until the panel's read-out is
+  // clear of its rows (p4_dsi_readout.h); full-width bands go at once. A
+  // frame drawn out of sight is not read by the panel.
+  const bool narrow = p4_dsi_readout::narrow(w, panel_w);
+  if (narrow && !g_camera_presenter.hiddenUi()) p4_dsi_readout::beforeWrite(y, h);
+  const uint32_t copy_start_us = micros();
   copy_rect_to_fb(fb, x, y, w, h, data);
   mark_dirty_rect(x, y, w, h);
   g_camera_presenter.noteUiWrite(x, y, w, h, false);
+  if (narrow) p4_dsi_readout::afterWrite(h, micros() - copy_start_us);
   return true;
 }
 
@@ -416,9 +418,15 @@ bool draw_landscape_area(int32_t x, int32_t y, int32_t w, int32_t h, const uint1
   // (p4_dsi_cpu_rotate.h) instead of through the PSRAM rotate buffer.
   if (g_panel_fb_ready) {
     if (uint16_t* fb = panel_fb()) {
+      // A small area waits until the panel's read-out is clear of its rows
+      // (p4_dsi_readout.h), before the turn: turned pixels lie in the cache,
+      // and lines the cache gives up early reach the framebuffer early.
+      if (!g_camera_presenter.hiddenUi()) p4_dsi_readout::beforeWrite(dst_y, dst_h);
+      const uint32_t copy_start_us = micros();
       p4_dsi_cpu_rotate::rotate_into(fb, panel_cfg.width, dst_x, dst_y, w, h,
                                      data, (g_rotation & 0x02) != 0);
       flush_framebuffer_rect(fb, dst_x, dst_y, dst_w, dst_h);
+      p4_dsi_readout::afterWrite(dst_h, micros() - copy_start_us);
       mark_dirty_rect(dst_x, dst_y, dst_w, dst_h);
       g_camera_presenter.noteUiWrite(dst_x, dst_y, dst_w, dst_h, false);
       return true;
@@ -621,7 +629,6 @@ bool init_display() {
   dpi_cfg.virtual_channel = 0;
   dpi_cfg.dpi_clk_src = MIPI_DSI_DPI_CLK_SRC_DEFAULT;
   dpi_cfg.dpi_clock_freq_mhz = static_cast<float>(panel_cfg.dpi_clock_hz) / 1000000.0f;
-  dpi_cfg.pixel_format = LCD_COLOR_PIXEL_FORMAT_RGB565;
   dpi_cfg.in_color_format = LCD_COLOR_FMT_RGB565;
   dpi_cfg.out_color_format = LCD_COLOR_FMT_RGB565;
   dpi_cfg.num_fbs = kPanelFrameBufferCount;
@@ -635,10 +642,9 @@ bool init_display() {
   dpi_cfg.video_timing.vsync_front_porch = panel_cfg.vsync_front_porch;
   // LVGL writes the active framebuffer. The second driver-owned buffer is
   // reserved for atomic camera and full-frame preview swaps.
-  dpi_cfg.flags.use_dma2d = true;
 
   esp_lcd_panel_dev_config_t panel_dev_cfg = {};
-  panel_dev_cfg.reset_gpio_num = panel_cfg.reset_gpio;
+  panel_dev_cfg.reset_gpio_num = static_cast<gpio_num_t>(panel_cfg.reset_gpio);
   panel_dev_cfg.rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB;
   panel_dev_cfg.data_endian = LCD_RGB_DATA_ENDIAN_LITTLE;
   panel_dev_cfg.bits_per_pixel = 16;
@@ -651,6 +657,14 @@ bool init_display() {
     WAVESHARE_P4_DSI_LOG("%s panel create failed err=%d", panel_cfg.controller,
                          static_cast<int>(err));
     g_panel = nullptr;
+    return false;
+  }
+  // IDF 6 switches DMA2D copies on at the created DPI panel (was the
+  // use_dma2d flag of its configuration).
+  err = esp_lcd_dpi_panel_enable_dma2d(g_panel);
+  if (err != ESP_OK) {
+    WAVESHARE_P4_DSI_LOG("%s DPI DMA2D enable failed err=%d", panel_cfg.controller,
+                         static_cast<int>(err));
     return false;
   }
   log_step("Panel create OK");
@@ -785,6 +799,10 @@ bool waveshare_p4_dsi::init() {
   if (!init_display()) {
     return false;
   }
+  // Wide bands go through the engine in the background (p4_dsi_ui_ppa.h).
+  p4_dsi_ui_ppa::registerBandCopy({&g_ui_ppa, &g_camera_presenter,
+                                   static_cast<int32_t>(panel_cfg.width), static_cast<int32_t>(panel_cfg.height),
+                                   &g_rotation, mark_dirty_rect, false});
   WAVESHARE_P4_DSI_LOG("Display OK");
 
   if (!init_touch()) {
@@ -820,6 +838,8 @@ bool waveshare_p4_dsi::ppaCooldownActive() {
 
 void waveshare_p4_dsi::displayPushPixels(int32_t x, int32_t y, int32_t w, int32_t h,
                                          const uint16_t* data) {
+  // The upright layout's wide bands: the engine copies them (p4_dsi_ui_ppa.h).
+  if (p4_dsi_ui_ppa::drawStraightBand(x, y, w, h, data)) return;
   // The upright layout: straight into the panel (the shared way).
   if (g_camera_presenter.upright()) {
     g_camera_presenter.drawUpright(x, y, w, h, data, g_rotation);
@@ -876,6 +896,9 @@ void waveshare_p4_dsi::displayWaitDMA() {
 }
 
 void waveshare_p4_dsi::displayCommit() {
+  // The last flush of a frame (display_manager commit_display_if_last): a
+  // frame drawn out of sight is shown now.
+  if (g_panel_fb_ready) g_camera_presenter.showHiddenUi();
   if (!g_panel || !g_panel_fb_ready || !g_frame_dirty) {
     return;
   }
@@ -1093,6 +1116,14 @@ void waveshare_p4_dsi::displayPowerSaveOff() {
 }
 
 void waveshare_p4_dsi::displayWaitDisplay() {
+}
+
+// One whole frame drawn out of sight and shown at its last flush
+// (p4_dsi_camera_presenter beginHiddenUi): a popup changing its color or a
+// new cover comes up in one piece; the caller redraws the screen.
+bool waveshare_p4_dsi::displayBeginAtomicFrame(const char* reason) {
+  (void)reason;
+  return g_panel_fb_ready && g_camera_presenter.beginHiddenUi();
 }
 
 void waveshare_p4_dsi::prepareForRestart() {

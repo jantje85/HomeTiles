@@ -5,6 +5,9 @@
 #include "src/web/server/assets/web_admin_assets.h"
 #include "src/web/server/assets/web_admin_fonts.h"
 #include "src/web/server/web_admin_utils.h"
+#include "src/web/server/web_background_send.h"
+#include "src/web/server/web_touch_first.h"
+#include "src/core/display/display_manager.h"
 #include "src/web/server/auth/web_admin_auth.h"
 #include "src/core/diagnostics/loop_stall.h"
 #include "src/network/transport/network_transport.h"
@@ -47,6 +50,8 @@ void WebAdminServer::setGithubUpdateInstallFailed(const char* error) {
 
 // The Web Admin's heap watch (WebAdminServer::start()/handle()).
 static constexpr uint32_t kHeapDropBytes = 16U * 1024U;
+// The loop stall log names a step of 300 ms or more; the request log matches.
+static constexpr uint32_t kSlowRequestMs = 300;
 static bool g_heap_drop_named = false;
 
 void webAdminMarkActivity() {
@@ -80,6 +85,8 @@ bool WebAdminServer::start() {
         // Optional Web Admin password: session cookie and CSRF header.
         "Cookie",
         "X-HomeTiles-CSRF",
+        // Large answers go packed (sendBesideDisplay).
+        "Accept-Encoding",
     };
     server.collectHeaders(request_headers,
                           sizeof(request_headers) / sizeof(request_headers[0]));
@@ -92,7 +99,21 @@ bool WebAdminServer::start() {
       const String path = web.uri();
       const uint32_t lowest_before = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
       const uint32_t started_ms = millis();
+      WebSendPacer::takeSendMs();
+      WebSendPacer::takeStorageMs();
       const bool handled = next();
+      // A request that held the loop for kSlowRequestMs or more is named and
+      // split into reading a folder from storage, sending the answer and the
+      // rest (building it): [LoopStall] names only the step (V2 b685: 0.4 to
+      // 2.6 s per folder tab, cause open).
+      const uint32_t took_ms = millis() - started_ms;
+      const uint32_t send_ms = WebSendPacer::takeSendMs();
+      const uint32_t storage_ms = WebSendPacer::takeStorageMs();
+      if (took_ms >= kSlowRequestMs) {
+        Serial.printf("[WebAdmin] Slow request %s: %lu ms, of that %lu ms storage, %lu ms sending\n", path.c_str(),
+                      static_cast<unsigned long>(took_ms), static_cast<unsigned long>(storage_ms),
+                      static_cast<unsigned long>(send_ms));
+      }
       const uint32_t lowest_after = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
       if (lowest_after + kHeapDropBytes < lowest_before) {
         g_heap_drop_named = true;
@@ -262,6 +283,18 @@ bool WebAdminServer::start() {
               guarded(withStorageHold([this]() { this->handleSaveHomeHead(); })));
     server.on("/api/display/theme", HTTP_POST,
               guarded(withStorageHold([this]() { this->handleSaveTheme(); })));
+    server.on("/api/notifications", HTTP_GET,
+              guarded([this]() { this->handleNotifications(); }));
+    server.on("/api/notifications", HTTP_POST,
+              guarded(withStorageHold([this]() { this->handleNotifications(); })));
+    server.on("/api/notifications/action", HTTP_POST,
+              guarded([this]() { this->handleNotificationAction(); }));
+    server.on("/api/audio", HTTP_GET,
+              guarded([this]() { this->handleAudio(); }));
+    server.on("/api/audio", HTTP_POST,
+              guarded(withStorageHold([this]() { this->handleAudio(); })));
+    server.on("/api/audio/test", HTTP_POST,
+              guarded([this]() { this->handleAudioTest(); }));
     server.on("/api/local-camera", HTTP_GET,
               guarded([this]() { this->handleLocalCamera(); }));
     server.on("/api/local-camera", HTTP_POST,
@@ -349,12 +382,18 @@ bool WebAdminServer::start() {
 void WebAdminServer::stop() {
   if (!running) return;
   server.stop();
+  web_background_send::stop();
   running = false;
   Serial.println("[WebAdmin] Server stopped");
 }
 
 void WebAdminServer::handle() {
   if (!running) return;
+  static WebTouchFirst s_touch_first;
+  if (s_touch_first.waits(millis(), displayManager.getLastActivityTime())) {
+    webAdminServiceOta();
+    return;
+  }
   // The heap watch of the request handlers (start()) names a request that
   // lowers the lowest internal heap since boot; a drop outside any handler
   // (accepting, reading the request) is logged here.
@@ -378,10 +417,10 @@ void WebAdminServer::handleRoot() {
     const String cookie = server.header("Cookie");
     if (web_admin_auth::checkRequest(cookie.c_str(), nullptr, false) !=
         web_admin_auth::AccessResult::Allowed) {
-      sendChunkedResponse(server, 200, "text/html; charset=utf-8", getLoginPage());
+      sendBesideDisplay(server, 200, "text/html; charset=utf-8", getLoginPage());
       return;
     }
   }
-  sendChunkedResponse(server, 200, "text/html; charset=utf-8", getAdminPage());
+  sendBesideDisplay(server, 200, "text/html; charset=utf-8", getAdminPage());
   webAdminMarkActivity();
 }

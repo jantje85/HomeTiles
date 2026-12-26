@@ -370,32 +370,7 @@ esp_lcd_touch_handle_t touch_gt911_init(DEV_I2C_Port port)
     esp_lcd_panel_io_i2c_config_t tp_io_config = ESP_LCD_TOUCH_IO_I2C_GT911_CONFIG();
     uint8_t touch_addr = 0;
 
-#if defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
-    // CrowPanel P4: one controlled GT911 power-on sequence (GT911 datasheet)
-    // before the probe, so probe and use see the same address. INT held low
-    // while RST rises selects 0x5D; INT is then released to the GT911 and the
-    // controller gets time to boot before the first I2C access. The driver
-    // itself does no second reset (EXAMPLE_PIN_NUM_TOUCH_RST is NC).
-    {
-        const gpio_config_t reset_pins = {
-            .pin_bit_mask = BIT64(CROWPANEL_PIN_TOUCH_RST) | BIT64(CROWPANEL_PIN_TOUCH_INT),
-            .mode = GPIO_MODE_OUTPUT,
-            .pull_up_en = GPIO_PULLUP_DISABLE,
-            .pull_down_en = GPIO_PULLDOWN_DISABLE,
-            .intr_type = GPIO_INTR_DISABLE,
-        };
-        gpio_config(&reset_pins);
-        gpio_set_level(CROWPANEL_PIN_TOUCH_INT, 0);
-        gpio_set_level(CROWPANEL_PIN_TOUCH_RST, 0);
-        delay(10);
-        gpio_set_level(CROWPANEL_PIN_TOUCH_RST, 1);
-        delay(5);
-        gpio_set_direction(CROWPANEL_PIN_TOUCH_INT, GPIO_MODE_INPUT);
-        delay(60);
-    }
-#else
     delay(120);
-#endif
 
     if (i2c_master_probe(port.bus, ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS, 100) == ESP_OK) {
         touch_addr = ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS;
@@ -410,9 +385,6 @@ esp_lcd_touch_handle_t touch_gt911_init(DEV_I2C_Port port)
 
     tp_io_config.dev_addr = touch_addr;
     ESP_LOGI(TAG, "Using touch address 0x%02X", touch_addr);
-#if defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
-    Serial.printf("[Device/CrowPanel P4] GT911 at I2C 0x%02X\n", touch_addr);
-#endif
 
     ESP_LOGI(TAG, "Initialize I2C panel IO");  // Log I2C panel I/O initialization
     // Create a new I2C panel I/O handle for the touch controller
@@ -435,15 +407,8 @@ esp_lcd_touch_handle_t touch_gt911_init(DEV_I2C_Port port)
         },
         .flags = {
             .swap_xy = 0,  // No swap of X and Y coordinates
-#if defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
-            // CrowPanel P4: the GT911 already reports panel coordinates
-            // (Elecrow's BSP: 1024x600, no swap, no mirror).
-            .mirror_x = 0,
-            .mirror_y = 0,
-#else
             .mirror_x = 1,  // Mirror X for the native 7B touch orientation
             .mirror_y = 1,  // Mirror Y for the native 7B touch orientation
-#endif
         },
     };
 

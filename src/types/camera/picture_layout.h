@@ -7,16 +7,19 @@
 // tools/tests/tiles/test-camera-picture-head.mjs.
 namespace camera_picture_layout {
 
-// The head (user 2026-10-11, build/design-mockups/camera-tile #tile): the
-// circle in the top-left corner like the Sensor tile's, the title on a pill
-// mirrored into the top-right corner (same height, inset and corner
-// rounding, colored like the circle). When less than one grid gap would stay
-// free between them, or the title does not fit its pill, circle and title
-// share one pill across the head: the icon at its left end, the title
-// right-aligned where it was. The Web Admin preview uses the same rule
-// (cameraPictureHead).
+// The head (user 2026-12-11, mockup build/design-mockups/camera-head, "A"):
+// the circle in the top-left corner like every tile's, in its color with the
+// icon in the icon's color; behind it one pill in the tile's card color, as
+// high as the circle, from the circle's left edge (its rounding hidden under
+// the circle: starting at the circle's middle left a notch above and below
+// where both roundings met, user 2026-12-11) to the title's end (two colors,
+// joined, like a tile's circle on its card). The title stands where
+// every tile's title stands beside its circle (tile_header.h corner_title:
+// two insets after the circle box), one line; a title that does not fit
+// takes the pill up to the head's right inset and ends with dots ("cut").
+// The Web Admin preview uses the same rule (cameraPictureHead).
 struct Head {
-  bool shared = false;
+  bool cut = false;
   int pill_x = 0;  // the pill's box in card coordinates, before the corner shrink
   int pill_w = 0;
   int text_x = 0;  // the title's box in card coordinates
@@ -26,26 +29,23 @@ struct Head {
 // card_w: the card's width. inset: the circle box's distance to the card's
 // edges. disc: the circle box's side. shrink: the corner shrink on every side
 // (tile_icon_disc::corner_shrink: the visible circle is the box minus it).
-// pad: the title's distance to the visible end of its pill. gap: one grid
-// gap. text: the title's width in its font.
-inline Head head(int card_w, int inset, int disc, int shrink, int pad, int gap, int text) {
+// pad: the title's distance to the visible end of its pill. text: the
+// title's width in its font.
+inline Head head(int card_w, int inset, int disc, int shrink, int pad, int text) {
   Head out;
   if (text < 0) text = 0;
-  const int box_w = text + 2 * (pad + shrink);
-  const int pill_x = card_w - inset - box_w;
-  const int circle_right = inset + disc - shrink;
-  if (pill_x + shrink - circle_right >= gap) {
-    out.pill_x = pill_x;
-    out.pill_w = box_w;
-    out.text_x = pill_x + shrink + pad;
+  out.pill_x = inset;
+  out.text_x = inset + disc + 2 * inset;
+  const int end = out.text_x + text + pad + shrink;  // the pill box's right edge
+  const int max_end = card_w - inset;
+  if (end <= max_end) {
+    out.pill_w = end - out.pill_x;
     out.text_w = text;
     return out;
   }
-  out.shared = true;
-  out.pill_x = inset;
-  out.pill_w = card_w - 2 * inset;
-  out.text_x = inset + disc;
-  out.text_w = card_w - inset - shrink - pad - out.text_x;
+  out.cut = true;
+  out.pill_w = max_end - out.pill_x;
+  out.text_w = max_end - shrink - pad - out.text_x;
   if (out.text_w < 0) out.text_w = 0;
   return out;
 }
@@ -100,16 +100,18 @@ inline uint16_t blend565(uint16_t over, uint16_t under, uint8_t coverage) {
 // picture covers its whole card, so it carries the card's corner itself and
 // needs no clipping layer. `coverage(x, y, w, h, radius)` gives 0..16
 // (wallpaper_cover::rounded_pixel_coverage); only corner pixels are visited.
+// `stride`: pixels from one row to the next where the card is a part of a
+// larger picture (tile_video.h), 0 for w.
 template <typename Coverage>
 inline void round_corners(uint16_t* pixels, uint16_t w, uint16_t h, uint16_t radius, uint16_t under,
-                          Coverage coverage) {
+                          Coverage coverage, uint32_t stride = 0) {
   if (!pixels || radius == 0 || w < 2 * radius || h < 2 * radius) return;
   for (uint16_t y = 0; y < h; ++y) {
     if (y >= radius && y < h - radius) {
       y = static_cast<uint16_t>(h - radius - 1);
       continue;
     }
-    uint16_t* row = pixels + static_cast<uint32_t>(y) * w;
+    uint16_t* row = pixels + static_cast<uint32_t>(y) * (stride ? stride : w);
     for (uint16_t x = 0; x < radius; ++x) {
       row[x] = blend565(row[x], under, coverage(x, y, w, h, radius));
       const uint16_t right = static_cast<uint16_t>(w - 1 - x);
@@ -123,7 +125,7 @@ inline void round_corners(uint16_t* pixels, uint16_t w, uint16_t h, uint16_t rad
 // each corner pixel's own color is recovered from its old blend.
 template <typename Coverage>
 inline void reround_corners(uint16_t* pixels, uint16_t w, uint16_t h, uint16_t radius, uint16_t old_under,
-                            uint16_t new_under, Coverage coverage) {
+                            uint16_t new_under, Coverage coverage, uint32_t stride = 0) {
   if (!pixels || old_under == new_under || radius == 0 || w < 2 * radius || h < 2 * radius) return;
   auto unblend = [](int value, int under, int c, int max) {
     const int own = (value * 16 - under * (16 - c) + c / 2) / c;
@@ -145,7 +147,7 @@ inline void reround_corners(uint16_t* pixels, uint16_t w, uint16_t h, uint16_t r
       y = static_cast<uint16_t>(h - radius - 1);
       continue;
     }
-    uint16_t* row = pixels + static_cast<uint32_t>(y) * w;
+    uint16_t* row = pixels + static_cast<uint32_t>(y) * (stride ? stride : w);
     for (uint16_t x = 0; x < radius; ++x) {
       turn(row[x], coverage(x, y, w, h, radius));
       const uint16_t right = static_cast<uint16_t>(w - 1 - x);

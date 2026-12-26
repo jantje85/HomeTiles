@@ -13,10 +13,10 @@
   // Rules (every tile type, "src ..." in the record): the tile's own entity
   // or another one, entity color or own rules, coloring the icon and/or
   // tinting the tile (tile_icon_source.cpp). Scene, Folder, Back, Camera,
-  // Clock and Text have no entity of their own and use another entity only
+  // Clock, Text and Timer have no entity of their own and use another entity only
   // (tileTypeHasFixedIconColorOnly / tileTypeRulesUseOwnEntity in
   // tile_type_policy.h).
-  const ICON_COLOR_FIXED_TYPES = ['2', '4', '8', '9', '10', '18'];
+  const ICON_COLOR_FIXED_TYPES = ['2', '4', '8', '9', '10', '18', '30'];
   const ICON_COLOR_OWN_TYPES = ['1', '5', '12', '14', '15', '17', '19', '20', '21', '22', '23', '24', '25', '26', '29'];
   // The own entity field of each type (pairs, not an object with numeric keys).
   const ICON_COLOR_ENTITY_FIELDS = [['1', '_sensor_entity'], ['5', '_switch_entity'], ['12', '_weather_entity'],
@@ -1094,13 +1094,19 @@
   }
 
   // States can be numbers or text: the current state picks the bar or the
-  // state list while neither holds colors.
-  function iconColorSensorIsText(tab, sourceEntity = null) {
+  // state list while neither holds colors. An entity the panel has no usable
+  // state for (not subscribed yet, unavailable) is neither: both stay open
+  // (#192).
+  function iconColorStateKind(state) {
+    const raw = iconColorPayloadState(state ?? '');
+    if (!raw || ['unavailable', 'unknown', 'none', 'null', '--'].includes(raw.toLowerCase())) return '';
+    return iconColorLeadingNumber(raw) === null ? 'text' : 'number';
+  }
+
+  function iconColorSensorKind(tab, sourceEntity = null) {
     const entity = sourceEntity ?? (iconColorEl(tab, '_sensor_entity')?.value || '');
     const meta = typeof sensorMetaCache === 'object' ? sensorMetaCache : null;
-    const raw = iconColorPayloadState(meta?.values?.[entity] ?? '');
-    if (!raw || ['unavailable', 'unknown', 'none', 'null', '--'].includes(raw.toLowerCase())) return false;
-    return iconColorLeadingNumber(raw) === null;
+    return iconColorStateKind(meta?.values?.[entity]);
   }
 
   function iconColorMarkActive(tab, role, value) {
@@ -1181,9 +1187,9 @@
         showBar = hasBar;
         showRows = hasRows;
       } else {
-        const text = iconColorSensorIsText(tab, kind === 'self' ? iconColorOwnEntity(tab, type) : layer.entity);
-        showBar = !text;
-        showRows = text;
+        const stateKind = iconColorSensorKind(tab, kind === 'self' ? iconColorOwnEntity(tab, type) : layer.entity);
+        showBar = stateKind !== 'text';
+        showRows = stateKind !== 'number';
         if (typeof isSensorMetaCacheLoaded === 'function' && !isSensorMetaCacheLoaded() &&
             typeof fetchSensorMetaCache === 'function' && block.dataset.metaRequested !== '1') {
           block.dataset.metaRequested = '1';

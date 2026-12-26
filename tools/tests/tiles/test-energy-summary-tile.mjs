@@ -32,7 +32,7 @@ const updates = read("src/tiles/runtime/tile_update_service.h");
 
 // A fork-only persisted id far above upstream's (the next upstream type
 // would be 30 and must never read a stored Energy summary as its own).
-assert.match(tileType, /TILE_VACUUM = 29,(?:\s*\/\/[^\n]*)*\s*TILE_ENERGY_SUMMARY = 200\s*\};/);
+assert.match(tileType, /TILE_TIMER = 30,(?:\s*\/\/[^\n]*)*\s*TILE_ENERGY_SUMMARY = 200\s*\};/);
 
 // It stores its entity and subscribes to its state like a Sensor.
 for (const fn of ["entityTileStoresSensorEntity", "tileTypeSubscribesDynamicState", "tileTypeHasDynamicMqttRoute"]) {

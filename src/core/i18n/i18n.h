@@ -6,6 +6,126 @@
 namespace i18n {
 
 struct Strings {
+  // Voice timers (timer_ui.h): the Timers popup's title, the name of a timer
+  // without one, the alert card's title for it, its "Expired, set for 10:00"
+  // line (%s = the timer's length), "Eggs is done too" (%s = the other
+  // timer's name), the card's Stop and +1 min buttons, a paused timer's
+  // state, a preset tile's Start, a running preset's "of 7:00" (%s = its
+  // length) and a preset ("5 min", %d = minutes).
+  const char* timers_title;
+  const char* timer_default_name;
+  const char* timer_done_title;
+  const char* timer_set_for;
+  const char* timer_done_too;
+  const char* timer_stop;
+  const char* timer_add_minute;
+  const char* timer_paused_name;  // "%s, paused": a paused timer's name
+  const char* timer_start;
+  const char* timer_of_length;
+  const char* timer_minutes;
+  // Timer tile (types/timer): the Web Admin's "Length:" of a preset tile,
+  // and the words that pick the tile's icon from a timer's name
+  // (timer_icons.h: "icon=word, word; icon=word", lower case, '!' = the
+  // whole word).
+  const char* timer_length;
+  // A timer without a name: "15 min timer" (%s = its length).
+  const char* timer_unnamed;
+  const char* timer_icon_words;
+  // The status card (status_menu.h): its name, its empty list, and the Timer
+  // tab's length fields ("hh", "mm", "ss").
+  const char* status_title;
+  const char* status_empty;
+  // The status card's rows while the microphone records and the built-in camera streams: name and state.
+  const char* status_mic_title;
+  const char* status_mic_listening;
+  const char* status_camera_title;
+  const char* status_camera_running;
+  // The Web Admin's Settings page "Notifications" (message_settings.h): where messages come from, the panel's own rules, sound and attention.
+  const char* notify_title;
+  const char* notify_sources_title;
+  const char* notify_source_panel;
+  const char* notify_source_panel_note;
+  const char* notify_source_ha;
+  const char* notify_source_ha_note;
+  const char* notify_rules_title;
+  const char* notify_rule_add;
+  const char* notify_rules_note;
+  const char* notify_rule_entity;
+  const char* notify_rule_when;
+  const char* notify_when_is;
+  const char* notify_when_not;
+  const char* notify_when_above;
+  const char* notify_when_below;
+  const char* notify_rule_value;
+  const char* notify_rule_text;
+  const char* notify_rule_icon;
+  const char* notify_rule_color;
+  const char* notify_rule_fill;
+  // The rule editor's two parts: what makes the message come, how it looks.
+  const char* notify_rule_group_when;
+  const char* notify_rule_group_message;
+  const char* notify_rule_test;
+  const char* notify_rule_delay;
+  const char* notify_delay_now;
+  // %d = a number above one.
+  const char* notify_minutes;
+  const char* notify_seconds;
+  const char* notify_rule_sound;
+  const char* notify_rule_save;
+  // What a rule does (Web Admin rule card): the group's heading, the view's
+  // block and fields, and the card head's words for a rule's view and for a
+  // rule without a message.
+  const char* notify_rule_group_then;
+  const char* notify_rule_open;
+  const char* notify_rule_chime_default;
+  const char* notify_rule_open_what;
+  const char* notify_rule_close;
+  const char* notify_rule_close_never;
+  const char* notify_rule_opens;
+  const char* notify_rule_no_message;
+  const char* notify_sound_title;
+  const char* notify_sound_enable;
+  const char* notify_sound_note;
+  const char* notify_chime;
+  // The sounds in timer_chime.h order.
+  const char* notify_chime_rising;
+  const char* notify_chime_kitchen;
+  const char* notify_chime_bell;
+  const char* notify_chime_marimba;
+  const char* notify_chime_westminster;
+  const char* notify_listen;
+  const char* notify_volume;
+  const char* notify_quiet_from;
+  const char* notify_quiet_to;
+  const char* notify_quiet_note;
+  const char* notify_attention_title;
+  const char* notify_shake;
+  const char* notify_shake_every;
+  const char* notify_wake;
+  // A new message's card in the middle (message_banner.h): its title on the
+  // panel, the Web Admin's label for how long it stands, the choice that
+  // keeps it until a tap and the one for no card.
+  const char* notify_card_title;
+  const char* notify_card_time;
+  const char* notify_card_until_tap;
+  const char* notify_card_off;
+  const char* notify_current_title;
+  const char* notify_test;
+  // The test message's text on the panel.
+  const char* notify_test_text;
+  const char* notify_clear;
+  const char* notify_source_rule;
+  const char* notify_rule_edit;
+  const char* notify_remove;
+  const char* timer_field_hours;
+  const char* timer_field_minutes;
+  const char* timer_field_seconds;
+  // A message's age on the status card: "just now", "%d min ago", "%d h ago",
+  // "%d d ago".
+  const char* message_age_now;
+  const char* message_age_minutes;
+  const char* message_age_hours;
+  const char* message_age_days;
   const char* code;
   const char* html_lang;
   const char* language_label;
@@ -125,6 +245,8 @@ struct Strings {
   const char* popup_open;
   const char* short_press;
   const char* long_press;
+  // Popup trigger choice for a Sensor tile that opens no popup (#158).
+  const char* popup_never;
   const char* sensor_value_y_offset;
   const char* weather_entity;
   const char* energy_entity;
@@ -426,7 +548,7 @@ struct Strings {
   const char* camera_ha_url_unavailable;
   const char* camera_setup_failed;
   const char* camera_input_buffer_full;
-  const char* camera_live;              // the head of a running live camera
+  const char* camera_live;              // the head of a running live camera, a Camera tile's video
   const char* camera_synced_fmt;  // %s = the newest picture's time
   const char* camera_source_ha;
   const char* camera_source_radar;
@@ -450,6 +572,7 @@ struct Strings {
   const char* camera_longitude_range;
   const char* camera_no_picture_found;
   const char* camera_site_blocked;
+  const char* camera_only_https;
   const char* camera_tile_shows;
   const char* camera_tile_shows_last;
   const char* camera_radar_source;
@@ -476,10 +599,6 @@ struct Strings {
   const char* admin_io_low;
   const char* admin_io_after_restart;
   const char* admin_io_precision;
-  const char* admin_io_decimals_zero;
-  const char* admin_io_decimal_one;
-  const char* admin_io_decimals_two;
-  const char* admin_io_decimals_three;
   const char* admin_io_remove_assignment;
   const char* admin_io_remove_confirm_fmt;
   const char* admin_io_empty;
@@ -493,6 +612,20 @@ struct Strings {
   const char* admin_io_could_not_load;
   const char* admin_io_restart_unsaved_confirm;
   const char* admin_io_restarting;
+  // Push buttons and rotary encoders.
+  const char* admin_io_button;
+  const char* admin_io_encoder;
+  const char* admin_io_connects_to;
+  const char* admin_io_ground;
+  const char* admin_io_supply;
+  const char* admin_io_direction;
+  const char* admin_io_direction_normal;
+  const char* admin_io_direction_reversed;
+  const char* admin_io_pulses_per_click;
+  // LED strips on the I/O page.
+  const char* admin_io_led_strip;
+  const char* admin_io_power_supply;
+  const char* admin_io_leds;
 
   // Web Admin and device UI: local parental-control PIN protection.
   const char* settings_lock_enable;
@@ -510,6 +643,10 @@ struct Strings {
   const char* head_bar_gear;
   const char* head_bar_clock;
   const char* head_bar_overview;
+  // The head bar tab: what goes on shows in the head (head_stack.h), and the orange dot while the microphone records.
+  const char* head_bar_messages;
+  const char* head_bar_timers;
+  const char* head_bar_mic_dot;
   // Home's own title in its head and the hint of its Auto switch ("Home" in
   // the panel's language).
   const char* head_bar_home_title;
@@ -663,6 +800,10 @@ struct Strings {
   // Settings row labels (no colon).
   const char* settings_brightness;
   const char* settings_sleep;
+  // Back to Home after the time without a touch (#163).
+  const char* settings_home_return;
+  // Pages that go with the finger (user 2026-12-24), a switch on the Display page.
+  const char* settings_page_slide;
   const char* settings_rotation;
   const char* settings_screensaver;
   const char* settings_starts_after;
@@ -960,6 +1101,75 @@ struct Strings {
   const char* sensor_graph_no_value;
   const char* sensor_graph_join;
   const char* sensor_graph_gap;
+  // Web Admin Media tile (#159, user 2026-12-11): the options for the tile's
+  // extra controls, a heading and two checkboxes (the volume; on/off, stop,
+  // shuffle and repeat behind three dots).
+  const char* media_tile_extras;
+  const char* media_tile_volume;
+  const char* media_tile_more;
+  // Web Admin Camera tile entry (#178, user 2026-12-11): the button the popup
+  // shows for it (a scene, script or button) and the picker's empty field.
+  const char* camera_action;
+  const char* camera_action_none;
+  // Web Admin settings page "Audio" (user 2026-12-12, audio_out.h): where the
+  // panel's sounds play (its own speaker, Home Assistant media players), each
+  // with its volume, Listen (notify_listen) and remove (notify_remove); the
+  // settings list's entry with its short line ("Panel", or "Silent" without
+  // any speaker).
+  const char* audio_title;
+  const char* audio_speakers;
+  const char* audio_role_notify;
+  const char* audio_this_panel;
+  const char* audio_panel_short;
+  const char* audio_own_speaker;
+  const char* audio_add_speaker;
+  const char* audio_none;
+  // Its section for the panel's own speaker (#182, user 2026-12-12): the
+  // heading and the highest volume, with Listen (notify_listen).
+  const char* audio_panel_speaker;
+  const char* audio_max_volume;
+  // The Assist card (assist_card.h, user 2026-12-12): its title and the line
+  // under the bars while it listens.
+  const char* assist_title;
+  const char* assist_listening;
+  // The Audio page (user 2026-12-12, one list): the speakers' three
+  // switches (message and timer sounds, Assist, lowering; the lowering's is
+  // also its section's title), the Tones section with the wake word's sound
+  // (with Off), and the lowering's amount with its Test button.
+  const char* audio_role_assist;
+  const char* audio_wake_word;
+  const char* audio_sound_off;
+  const char* audio_role_duck;
+  const char* audio_tones;
+  const char* audio_strength;
+  const char* audio_test;
+  // The wake word's own short sounds (timer_chime.h WakeTwo, WakePing,
+  // WakeThree; user 2026-12-13).
+  const char* audio_wake_two;
+  const char* audio_wake_ping;
+  const char* audio_wake_three;
+  // The Audio page's fourth switch, the wake word's sound (user
+  // 2026-12-13); audio_role_assist is then Assist's spoken answer.
+  const char* audio_role_wake;
+  // The Tones section's timer rows (user 2026-12-13): the finished timer's
+  // sound and its volume, a boost on each speaker's volume.
+  const char* audio_timer;
+  const char* audio_timer_volume;
+  // The Display page's last group (user 2026-12-16): Back to Home and an
+  // open popup's closing time.
+  const char* settings_advanced;
+  const char* settings_popup_close;
+  // The Display page's Night mode group (#75): what the screen does at night
+  // (as always, dimmer, off), from when to when, the brightness after a touch
+  // and the time until it is dark again.
+  const char* settings_night;
+  const char* settings_night_normal;
+  const char* settings_night_dim;
+  const char* settings_night_off;
+  const char* settings_night_start;
+  const char* settings_night_end;
+  const char* settings_night_touch;
+  const char* settings_night_after;
 };
 
 // Locale-specific display rules and short runtime strings shared by
@@ -1067,7 +1277,7 @@ struct LocaleProfile {
   // unavailable, unknown.
   const char* vacuum_states[8];
   // The Power flow tile (types/power_flow), PowerFlowLabel order.
-  const char* power_flow_labels[9];
+  const char* power_flow_labels[14];
 
   // Shared Web Admin entity picker (tiles/entity-picker.js). Order: choose,
   // search, no match ({query}), load failed, try again, clear, none available,
@@ -1148,8 +1358,15 @@ enum class PowerFlowLabel : uint8_t {
   ShowHeader,
   ShowCard,
   InvertSign,
+  // One sensor per direction (Home Assistant's own words where they fit).
+  TwoSensors,
+  GridImport,
+  GridExport,
+  DischargePower,
+  ChargePower,
   Count,
 };
+static_assert(static_cast<int>(PowerFlowLabel::Count) == 14, "LocaleProfile::power_flow_labels size");
 // Index into LocaleProfile::calendar_labels.
 enum class CalendarLabel : uint8_t {
   TypeCalendar,
@@ -1256,6 +1473,10 @@ String format_number(const char* language_code,
                      float value,
                      uint8_t decimals,
                      bool trim_trailing_zeros = false);
+// A state with a tile's decimal places: a plain number rounded to `decimals`
+// (0xFF = as it comes, localized); any other text, a time such as "35:15"
+// included, stays as it is (#165).
+String format_decimals(const char* language_code, const String& value, uint8_t decimals);
 String weather_condition_label(const char* language_code, const String& condition);
 String weather_weekday_short(const char* language_code, const String& iso);
 const char* weather_month_short(const char* language_code, int month);

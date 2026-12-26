@@ -94,6 +94,7 @@ const harness = String.raw`
 #include "src/types/sensor/graph_today.h"
 #include "src/types/sensor/sensor_look.h"
 #include "src/types/sensor/graph_gaps.h"
+#include "src/tiles/runtime/tile_graph_days.h"
 
 struct String {
   std::string text;
@@ -142,8 +143,7 @@ constexpr int TILES_PER_GRID = 2;
 struct Tile { int type = 0; uint8_t sensor_display_mode = 0; String sensor_entity; };
 struct TileGridConfig { Tile tiles[TILES_PER_GRID]; };
 struct { TileGridConfig grid; const TileGridConfig& getActiveGrid() const { return grid; } } tileConfig;
-struct SensorTileWidgets { lv_obj_t* chart = nullptr; lv_chart_series_t* series = nullptr; uint32_t graph_day_ms = 0; };
-// An applied history marks its graph's day with the time (tile_graph_day_stale).
+struct SensorTileWidgets { lv_obj_t* chart = nullptr; lv_chart_series_t* series = nullptr; };
 uint32_t millis() { return 1000; }
 SensorTileWidgets sensors[TILES_PER_GRID];
 SensorTileWidgets* g_tab0_sensors = sensors;
@@ -163,6 +163,8 @@ static bool tile_graph_local_day(int64_t& now, int64_t& day_start, int64_t& day_
 ${fn('extract_json_string_field')}
 ${fn('extract_json_number_field')}
 #pragma GCC diagnostic ignored "-Wunused-parameter"
+${fn('keep_tile_graph_day')}
+${fn('fill_tile_graphs')}
 ${fn('apply_tile_graph_history')}
 
 // 288 buckets of 5 min ending at 13:00: yesterday's counter stood at 5000,
@@ -237,7 +239,7 @@ if (output !== null) {
 assert.match(renderer, /static bool tile_graph_local_day\(int64_t& now, int64_t& day_start, int64_t& day_end\)/,
   'the panel clock gives the local day');
 assert.match(fn('tile_graph_slot'), /sensor_look::is_graph\(tile->sensor_display_mode\)/, 'Today graphs are refreshed too');
-assert.match(fn('apply_tile_graph_history'), /if \(!sensor_look::is_graph\(tile\.sensor_display_mode\)\) continue;/,
+assert.match(fn('fill_tile_graphs'), /if \(!sensor_look::is_graph\(tile\.sensor_display_mode\)\) continue;/,
   'both graph ranges take the day');
 assert.match(read('src/types/sensor/renderer.cpp'), /const bool graph_enabled = sensor_look::is_graph\(display_mode\);/,
   'the tile draws a graph box for both ranges');
@@ -275,13 +277,15 @@ const expected = {
   Fr: ['Période', 'Dernières 24 h', "Aujourd'hui"], Pl: ['Zakres', 'Ostatnie 24 h', 'Dzisiaj'],
   Cs: ['Rozsah', 'Posledních 24 h', 'Dnes'], Es: ['Periodo', 'Últimas 24 h', 'Hoy'],
   Sk: ['Rozsah', 'Posledných 24 h', 'Dnes'], Ru: ['Период', 'Последние 24 ч', 'Сегодня'],
+  It: ['Intervallo', 'Ultime 24 h', 'Oggi'],
 };
 for (const [lang, words] of Object.entries(expected)) {
   const start = i18n.indexOf(`static const Strings kStrings${lang} = {`);
   assert.ok(start >= 0, lang);
   const table = i18n.slice(start, i18n.indexOf('\n};', start));
   const texts = [...table.matchAll(/^\s*"((?:[^"\\]|\\.)*)",\s*$/gm)].map((m) => m[1]);
-  assert.deepEqual(texts.slice(-7, -4), words, `${lang}: the range texts, then Daylight and the gap texts`);
+  // Daylight, the three gap texts and upstream's 40 newer ones follow (v0.9.12).
+  assert.deepEqual(texts.slice(-47, -44), words, `${lang}: the range texts, then Daylight and the gap texts`);
 }
 
 console.log('Sensor graph today: yesterday dropped, the day axis, the Range choice');

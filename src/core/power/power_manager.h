@@ -4,10 +4,18 @@
 #include <Arduino.h>
 #include <lvgl.h>
 
+#include "src/core/power/night_mode.h"
+
 // ========== Power management settings ==========
 #if defined(CONFIG_IDF_TARGET_ESP32S3)
 #define CPU_FREQ_HIGH       240
 #define CPU_FREQ_LOW        240   // RGB stream and WiFi remain stable at the S3 maximum
+#define CPU_FREQ_SLEEP      240
+#elif defined(CONFIG_IDF_TARGET_ESP32S31)
+// ESP32-S31: the SDK default clock until a higher step (the chip reports
+// 300 MHz) is validated with the RGB panel on hardware.
+#define CPU_FREQ_HIGH       240
+#define CPU_FREQ_LOW        240
 #define CPU_FREQ_SLEEP      240
 #else
 #define CPU_FREQ_HIGH       360   // Maximum responsiveness on touch.
@@ -40,6 +48,15 @@ public:
   // Updates the requested backlight level. During display sleep this only
   // changes the value to restore on wake-up; the backlight stays safely off.
   void setDisplayBrightness(uint8_t brightness);
+  // A brightness slider under the finger: shown as it is, also at night, until
+  // the panel rests again.
+  void previewDisplayBrightness(uint8_t brightness);
+  // The normal brightness, also while the night mode shows another one.
+  uint8_t normalBrightness() const;
+  // A touch while the night mode keeps the display dim brightens it. True when
+  // that is all the touch does: under a finger that only wants light no tile
+  // switches (the screensaver ends as always).
+  bool nightTouch();
   bool isInSleep() const { return is_display_sleeping; }
   bool isTouchWakeEnabled() const;
   bool isImuWakeEnabled() const;
@@ -63,10 +80,20 @@ private:
   void applyCpuFrequency(uint16_t mhz);
   void serviceImuWake();
   bool ensureImuReady();
+  void serviceNight(uint32_t last_activity_time);
+  void applyBacklight();
   bool last_power_mode = true;  // true = mains, false = battery
   bool is_high_performance = true;
   bool is_display_sleeping = false;
-  uint8_t saved_brightness = 150;  // Brightness saved before sleep.
+  uint8_t saved_brightness = 150;  // The normal brightness while asleep or at night.
+  // The night mode (night_mode.h): the level shown now, the local minute it
+  // was asked at, a slider's brightness instead of it, and whether the night
+  // put the display to sleep.
+  night_mode::Level night_level = night_mode::Level::Day;
+  int night_minute = -1;
+  uint32_t night_minute_ms = 0;
+  bool night_preview = false;
+  bool asleep_by_night = false;
   lv_display_t* disp = nullptr;  // Display reference used to adjust FPS.
   uint16_t last_cpu_mhz = 0;
   bool sleep_blocked = false;

@@ -7,6 +7,8 @@ export const INSTALLER_BAUD_RATE = 460800;
 export const ESP_ROM_CHIP_FAMILIES = Object.freeze({
   9: "ESP32-S3",
   18: "ESP32-P4",
+  // esptool-js 0.7.0 ships the ESP32-S31 class and its flasher stub.
+  32: "ESP32-S31",
 });
 
 // esptool-js 0.7.0 selects its chip class from the GET_SECURITY_INFO chip ID.
@@ -46,6 +48,26 @@ export const APP_SLOTS = Object.freeze(
     ({ label, offset, size }) => Object.freeze({ label, offset, size }),
   ),
 );
+
+// A factory image ends with the last partition, at 16 MB on every panel; the
+// upper half of a 32 MB flash stays unused. Until v0.9.11 the images of the
+// 32 MB panels were padded to the whole flash; those are still taken.
+export const FACTORY_IMAGE_SIZE = Math.max(
+  ...REQUIRED_PARTITIONS.map(({ offset, size }) => offset + size),
+);
+
+export function isFactoryImageSize(size, flashSize) {
+  return size === FACTORY_IMAGE_SIZE || size === flashSize;
+}
+
+// A web server may name the .gz file's packing as the transfer's own
+// (Content-Encoding); the browser has unpacked it then already.
+export async function unpackGzip(response) {
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return bytes;
+  const whole = new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip")));
+  return new Uint8Array(await whole.arrayBuffer());
+}
 
 export const ESP_OTA_IMAGE_STATE = Object.freeze({
   NEW: 0x00000000,
@@ -355,8 +377,8 @@ export function buildReleaseIndex(release, { allowMissingProfiles = false } = {}
         assert(size <= APP_SLOTS[0].size, `${asset.name} exceeds a HomeTiles OTA slot.`);
       } else {
         assert(
-          size === profile.flashSize,
-          `${asset.name} is ${size} bytes; expected the complete ${profile.flashSize}-byte factory image.`,
+          isFactoryImageSize(size, profile.flashSize),
+          `${asset.name} is ${size} bytes; expected the complete ${FACTORY_IMAGE_SIZE}-byte factory image.`,
         );
       }
       return Object.freeze({

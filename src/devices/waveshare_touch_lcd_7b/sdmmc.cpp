@@ -72,22 +72,14 @@ bool Waveshare7BSDMMCFS::begin(const char* mountpoint,
   sdmmc_host_t host = SDMMC_HOST_DEFAULT();
   host.slot = SDMMC_HOST_SLOT_0;
   host.max_freq_khz = sdmmc_frequency;
-#if defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
-  // CrowPanel P4: only CLK 43, CMD 44 and D0 39 reach the card; the slot-0
-  // D1-D3 pins (40-42) carry the GT911 reset, LCD reset and GT911 INT.
-  host.flags = SDMMC_HOST_FLAG_1BIT;
-#else
-  host.flags = SDMMC_HOST_FLAG_4BIT;
-#endif
+  // DEINIT_ARG stays set: without it ESP-IDF cleans up a failed mount with a
+  // random slot number and removes the C6's SDIO slot, Wi-Fi with it (#168).
+  host.flags = SDMMC_HOST_FLAG_4BIT | SDMMC_HOST_FLAG_DEINIT_ARG;
 
   sdmmc_slot_config_t slot_config = {};
   slot_config.cd = SDMMC_SLOT_NO_CD;
   slot_config.wp = SDMMC_SLOT_NO_WP;
-#if defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
-  slot_config.width = 1;
-#else
   slot_config.width = 4;
-#endif
   // Waveshare uses the P4 slot-0 IO-MUX pins (43/44/39/40/41/42).
   // For slot 0 we must not force GPIO_NUM_NC here, otherwise the driver
   // rejects the configuration with "Invalid GPIO number -1".

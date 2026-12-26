@@ -1,9 +1,10 @@
   // The Camera tile's picture (src/types/camera/picture.h), kept in fields
   // the tile does not use otherwise: sensor_display_mode 1 = the picture,
   // sensor_decimals its placement (0 fill, 1 fit, 2 original), image_slideshow_sec
-  // a camera's interval, key_code the transparency of the circle and the
+  // a camera's interval or 1 for its video, key_code the transparency of the circle and the
   // title pill, key_modifier bit 0 a tap opens the full screen, bit 1 the
-  // light and bit 2 the dark head (neither: the design's). The form sends camera_display, camera_fit,
+  // light and bit 2 the dark head (neither: the design's). The form sends camera_display
+  // (0 icon, 1 picture, 2 video), camera_fit,
   // camera_every, camera_transparency, camera_head and camera_tap
   // (web_handler.cpp).
   const CAMERA_FITS = ['fill', 'fit', 'original'];
@@ -12,6 +13,10 @@
   const CAMERA_HEAD_DARK = 4;
   // With several entries the tile shows the one last chosen in the popup.
   const CAMERA_LAST_CHOSEN = 8;
+
+  const CAMERA_SHOWS_LIVE = '2';
+  // image_slideshow_sec of a tile that shows the camera's video (picture.h live()).
+  const CAMERA_EVERY_LIVE = 1;
 
   function cameraEvery(value) {
     const seconds = Math.round(Number(value));
@@ -29,7 +34,8 @@
     // (saveCameraFields); a stored tile its packed fields.
     if (tile && tile.camera_display !== undefined) {
       return {
-        picture: String(tile.camera_display) === '1',
+        picture: ['1', CAMERA_SHOWS_LIVE].includes(String(tile.camera_display)),
+        live: String(tile.camera_display) === CAMERA_SHOWS_LIVE,
         fit: CAMERA_FITS.includes(tile.camera_fit) ? tile.camera_fit : 'fill',
         every: cameraEvery(tile.camera_every),
         transparency: cameraTransparency(tile.camera_transparency),
@@ -41,6 +47,7 @@
     const flags = Number(tile?.key_modifier) || 0;
     return {
       picture: Number(tile?.sensor_display_mode) === 1,
+      live: Number(tile?.sensor_display_mode) === 1 && Number(tile?.image_slideshow_sec) === CAMERA_EVERY_LIVE,
       fit: CAMERA_FITS[Number(tile?.sensor_decimals)] || 'fill',
       every: cameraEvery(tile?.image_slideshow_sec),
       transparency: cameraTransparency(tile?.key_code),
@@ -48,6 +55,10 @@
       tap: (flags & CAMERA_TAP_FULL) ? '1' : '0',
       shows: (flags & CAMERA_LAST_CHOSEN) ? 'last' : ''
     };
+  }
+
+  function cameraDisplay(options) {
+    return !options?.picture ? '0' : options.live ? CAMERA_SHOWS_LIVE : '1';
   }
 
   // key_modifier of the options (picture.h kTapFullScreen, kHeadLight, kHeadDark).
@@ -61,7 +72,8 @@
     const value = field => document.getElementById(tab + '_' + field)?.value;
     const fit = value('camera_fit');
     return {
-      picture: value('camera_display') === '1',
+      picture: ['1', CAMERA_SHOWS_LIVE].includes(value('camera_display')),
+      live: value('camera_display') === CAMERA_SHOWS_LIVE,
       fit: CAMERA_FITS.includes(fit) ? fit : 'fill',
       every: cameraEvery(value('camera_every')),
       transparency: cameraTransparency(value('camera_transparency')),
@@ -71,15 +83,19 @@
     };
   }
 
-  // The rows of a picture show only with "Picture"; the interval only with a Home
-  // Assistant camera in the list (an image entity sends each new picture at once,
-  // the Bridge's own cameras too).
+  // The rows of a picture show only with "Picture" and "Live"; the interval and
+  // "Live" only with a Home Assistant camera in the list (an image entity sends
+  // each new picture at once, the Bridge's own cameras too).
   function syncCameraFields(tab) {
-    const options = cameraPictureOptions(tab);
     const editor = cameraEditor(tab);
-    const camera = editor.source === 'h' && editor.rows.h.some(row => String(row.value).startsWith('camera.'));
+    const camera = editor.tile === 'h' && editor.rows.h.some(row => String(row.value).startsWith('camera.'));
+    const display = document.getElementById(tab + '_camera_display');
+    if (display && !camera && display.value === CAMERA_SHOWS_LIVE) display.value = '1';
+    const live = Array.from(display?.options || []).find(option => option.value === CAMERA_SHOWS_LIVE);
+    if (live) live.hidden = !camera;
+    const options = cameraPictureOptions(tab);
     document.getElementById(tab + '_camera_picture_fields')?.classList.toggle('hidden', !options.picture);
-    document.getElementById(tab + '_camera_every_row')?.classList.toggle('hidden', !camera);
+    document.getElementById(tab + '_camera_every_row')?.classList.toggle('hidden', !camera || options.live);
     const output = document.getElementById(tab + '_camera_transparency_value');
     if (output) output.textContent = options.transparency + ' %';
     if (typeof syncSwitchChoices === 'function') syncSwitchChoices(tab);
@@ -101,6 +117,7 @@
     const source = rows.length ? cameraSourceOfKind(rows[0].kind)
       : ['r', 'w'].includes(data.camera_source) ? data.camera_source : 'h';
     editor.source = source;
+    editor.tile = source;
     editor.rows = { h: [], r: [], w: [] };
     editor.rows[source] = rows;
     editor.open = -1;
@@ -111,7 +128,7 @@
       const input = document.getElementById(tab + '_' + field);
       if (input) input.value = String(value);
     };
-    set('camera_display', options.picture ? '1' : '0');
+    set('camera_display', cameraDisplay(options));
     set('camera_fit', options.fit);
     set('camera_every', options.every);
     set('camera_transparency', options.transparency);
@@ -127,10 +144,11 @@
     formData.append('camera_entity', entity);
     formData.append('sensor_entity', entity);
     formData.append('camera_entries', document.getElementById(tab + '_camera_entries')?.value || '');
-    formData.append('camera_source', cameraEditor(tab).source);
-    formData.append('camera_shows', cameraEditor(tab).shows[cameraEditor(tab).source] === 'last' ? 'last' : '');
+    const editor = cameraEditor(tab);
+    formData.append('camera_source', editor.tile);
+    formData.append('camera_shows', editor.shows[editor.tile] === 'last' ? 'last' : '');
     const options = cameraPictureOptions(tab);
-    formData.append('camera_display', options.picture ? '1' : '0');
+    formData.append('camera_display', cameraDisplay(options));
     formData.append('camera_fit', options.fit);
     formData.append('camera_every', String(options.every));
     formData.append('camera_transparency', String(options.transparency));
@@ -161,20 +179,18 @@
   }
 
   // The head over the picture (camera_picture_layout::head): the circle in
-  // the corner, the title on a pill mirrored into the other corner, or one
-  // shared pill when less than a grid gap would stay free between them or the
-  // title does not fit its pill.
-  function cameraPictureHead(cardW, inset, disc, shrink, pad, gap, text) {
+  // the corner, behind it one pill in the card color from the circle's left
+  // edge (its rounding under the circle) to the title's end; the title two insets after the circle box like
+  // every tile's. A title that does not fit takes the pill up to the head's
+  // right inset ("cut").
+  function cameraPictureHead(cardW, inset, disc, shrink, pad, text) {
     text = Math.max(0, text);
-    const boxW = text + 2 * (pad + shrink);
-    const pillX = cardW - inset - boxW;
-    const circleRight = inset + disc - shrink;
-    if (pillX + shrink - circleRight >= gap) {
-      return {shared: false, pillX, pillW: boxW, textX: pillX + shrink + pad, textW: text};
-    }
-    const textX = inset + disc;
-    return {shared: true, pillX: inset, pillW: cardW - 2 * inset, textX,
-            textW: Math.max(0, cardW - inset - shrink - pad - textX)};
+    const pillX = inset;
+    const textX = inset + disc + 2 * inset;
+    const end = textX + text + pad + shrink;
+    const maxEnd = cardW - inset;
+    if (end <= maxEnd) return {cut: false, pillX, pillW: end - pillX, textX, textW: text};
+    return {cut: true, pillX, pillW: maxEnd - pillX, textX, textW: Math.max(0, maxEnd - shrink - pad - textX)};
   }
 
   let cameraMeasureContext = null;
@@ -226,9 +242,11 @@
     if (!tileElem) return;
     const on = !!options?.picture && !halfHeight;
     tileElem.classList.toggle('camera-picture', on);
-    tileElem.classList.remove('camera-head-shared');
+    tileElem.classList.remove('camera-head-cut');
     if (!on) return;
     tileElem.style.setProperty('--camera-head-opa', String((100 - cameraTransparency(options.transparency)) / 100));
+    // The pill behind the circle in the card's color (cameraHeadBackground).
+    tileElem.style.setProperty('--camera-head-card', cameraHeadBackground(cameraHeadSurface(options, halfHeight)));
     const title = tileElem.querySelector(':scope > .tile-title');
     if (!title || typeof getComputedStyle !== 'function') return;
     // One line, like the panel (hometiles_title single_line).
@@ -240,9 +258,9 @@
     const scale = parseFloat(getComputedStyle(tileElem).getPropertyValue('--radius-preview-scale')) || 0;
     const cardW = cameraExtent(Number(place?.col) || 0, Math.max(1, Number(place?.span_w) || 1),
                                layout.cellW, layout.gap);
-    const head = cameraPictureHead(cardW, layout.inset, layout.disc, layout.shrink, layout.pad, layout.gap,
+    const head = cameraPictureHead(cardW, layout.inset, layout.disc, layout.shrink, layout.pad,
                                    cameraTitleMetric(layout, text, title, scale));
-    tileElem.classList.toggle('camera-head-shared', head.shared);
+    tileElem.classList.toggle('camera-head-cut', head.cut);
   }
 
   // ---- The entries of a Camera tile (types/camera/camera_entries.h) ----
@@ -268,7 +286,7 @@
 
   function cameraEditor(tab) {
     if (!cameraEditors.has(tab)) {
-      cameraEditors.set(tab, { source: 'h', rows: { h: [], r: [], w: [] }, shows: { h: 0, r: 0, w: 0 }, open: -1 });
+      cameraEditors.set(tab, { source: 'h', tile: 'h', rows: { h: [], r: [], w: [] }, shows: { h: 0, r: 0, w: 0 }, open: -1 });
     }
     return cameraEditors.get(tab);
   }
@@ -307,6 +325,21 @@
     return text.length > 8 && text.length <= 400 && text.startsWith('https://') && !/[\s"\\]/.test(text);
   }
 
+  // The Bridge loads a webcam over https from a public name only (webcam_source.py
+  // url_allowed). Any other address gets no picture, and one without https is not
+  // even kept (cameraValidRows), so the editor says it (#186). `typing`: not while
+  // the text can still become an address.
+  function cameraWebcamRefused(value, typing) {
+    const text = String(value || '');
+    if (!text || (typing && 'https://'.startsWith(text.toLowerCase()))) return false;
+    if (!cameraHttpsAddress(text)) return true;
+    const host = /^https:\/\/([^/?#]*)/.exec(text)[1].toLowerCase().replace(/:\d*$/, '').replace(/\.$/, '');
+    if (host.includes('@') || /\.(local|lan|home|internal|localdomain|home\.arpa)$/.test(host) ||
+        /^(10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01]))\.[\d.]*\d$/.test(host) ||
+        /^\[(::1\]|f[cd]|fe[89ab])/.test(host)) return true;
+    return !typing && !/[.:]/.test(host);
+  }
+
   // camera_entries::entity_of: the entity id of an entry, '' when it names nothing.
   function cameraEntryEntity(kind, value) {
     const text = String(value || '');
@@ -331,9 +364,10 @@
   function cameraParseRecord(record) {
     const rows = [];
     for (const line of String(record || '').split('\n')) {
-      const [kind, value, title, icon, name, context] = line.split('\t');
+      const [kind, value, title, icon, name, context, action, actionTitle, actionIcon] = line.split('\t');
       if (!cameraEntryEntity(kind, value)) continue;
-      const row = { kind, value, title: title || '', icon: icon || '', name: name || '', line: context || '' };
+      const row = { kind, value, title: title || '', icon: icon || '', name: name || '', line: context || '',
+        action: action || '', action_title: action ? actionTitle || '' : '', action_icon: action ? actionIcon || '' : '' };
       if (kind === 'c') {
         const place = cameraCoordinates(value);
         row.lat = String(place.lat);
@@ -355,9 +389,55 @@
     }).slice(0, CAMERA_MAX_ENTRIES);
   }
 
+  // camera_entries::normalize: the button (#178) only when set, then its
+  // title and icon only when given.
   function cameraRecordOf(rows) {
-    return cameraValidRows(rows).map(row => [row.kind, row.value, cameraEntryField(row.title, 64), cameraEntryField(row.icon, 48),
-      cameraEntryField(row.name, 64), cameraEntryField(row.line, 64)].join('\t')).join('\n');
+    return cameraValidRows(rows).map(row => {
+      const fields = [row.kind, row.value, cameraEntryField(row.title, 64), cameraEntryField(row.icon, 48),
+        cameraEntryField(row.name, 64), cameraEntryField(row.line, 64)];
+      const action = cameraEntryField(row.action, 128);
+      if (action) {
+        fields.push(action);
+        const title = cameraEntryField(row.action_title, 64);
+        const icon = cameraEntryField(row.action_icon, 48);
+        if (title || icon) fields.push(title);
+        if (icon) fields.push(icon);
+      }
+      return fields.join('\t');
+    }).join('\n');
+  }
+
+  // The button target as its picker knows it: its name and icon from Home
+  // Assistant.
+  function cameraActionEntry(tab, row) {
+    if (!row.action || typeof entityPickerEntryFor !== 'function') return null;
+    const input = document.getElementById(tab + '_camera_entry_action') || { dataset: { entityPicker: 'scenes' } };
+    return entityPickerEntryFor(input, row.action);
+  }
+
+  // The button's icon without an own one: its target's, else one by its kind
+  // (camera_popup.cpp action_icon).
+  function cameraActionAutoIcon(tab, row) {
+    const target = String(row.action || '');
+    const known = normalizeMdiIconName(cameraActionEntry(tab, row)?.icon || '');
+    if (known) return known;
+    if (target.startsWith('scene.')) return 'palette';
+    if (target.startsWith('script.')) return 'script-text-outline';
+    return 'gesture-tap-button';
+  }
+
+  function cameraActionIcon(tab, row) {
+    return normalizeMdiIconName(row.action_icon) || cameraActionAutoIcon(tab, row);
+  }
+
+  // "Auto" for the button's title (user 2026-12-11): the title is the
+  // target's name. Stored as that name; an empty title keeps the button round.
+  function cameraActionName(tab, row) {
+    return String(cameraActionEntry(tab, row)?.name || '');
+  }
+
+  function cameraActionAuto(tab, row) {
+    return !!row.action_title && row.action_title === cameraActionName(tab, row);
   }
 
   function cameraRowTitle(row) {
@@ -412,7 +492,8 @@
     if (editor.source === 'w') {
       field = '<div>' + fieldLabel(cameraText('address'), id + '_url') + '<input type="url" id="' + id +
         '_url" data-camera-url placeholder="https://" spellcheck="false" autocomplete="off" value="' + escapeHtml(row.value) + '">' +
-        '<div class="camera-entry-fail" id="' + id + '_fail" hidden>' + escapeHtml(cameraText('noPictureFound')) + '</div></div>';
+        '<div class="camera-entry-fail" id="' + id + '_fail"' + (cameraWebcamRefused(row.value) ? '' : ' hidden') + '>' +
+        escapeHtml(cameraText('onlyHttps')) + '</div></div>';
     } else {
       const label = editor.source === 'r' ? cameraText('place') : cameraText('entity');
       const value = row.kind === 'c' ? CAMERA_OWN_COORDINATES : row.value;
@@ -435,7 +516,24 @@
       '_icon_button">' + escapeHtml(cameraText('icon')) + '</label><input type="hidden" id="' + id + '_icon" value="' + escapeHtml(row.icon) +
       '"><button type="button" class="tile-icon-picker' + (none ? ' none' : '') + '" id="' + id + '_icon_button" data-icon-input="' + id +
       '_icon" data-icon-entry="1" data-icon-auto="' + escapeHtml(cameraRowAutoIcon(row)) + '" aria-haspopup="listbox"><i class="mdi mdi-' +
-      escapeHtml(cameraRowIcon(row)) + '"></i></button></div></div></div>';
+      escapeHtml(cameraRowIcon(row)) + '"></i></button></div></div>' +
+      // The button the popup shows for this entry (#178): what a Button tile
+      // takes, a scene, script or button; empty for none.
+      '<div class="camera-entry-action"><label for="' + id + '_action_picker">' + escapeHtml(cameraText('action')) +
+      '</label><input type="hidden" id="' + id + '_action" data-entity-picker="scenes" data-entity-empty="' +
+      escapeHtml(cameraText('actionNone')) + '" value="' + escapeHtml(row.action || '') + '"></div>' +
+      // Its own title (a pill with the title; empty: a round icon) and icon.
+      (row.action ? '<div class="tile-head-row camera-entry-action-head"><div><div class="tile-title-label"><label for="' + id +
+        '_action_title">' + escapeHtml(cameraText('title')) + '</label><button type="button" class="tile-title-auto' +
+        (cameraActionAuto(tab, row) ? ' on' : '') + '" data-camera-action-auto aria-pressed="' + (cameraActionAuto(tab, row) ? 'true' : 'false') +
+        '">' + escapeHtml(cameraText('auto')) + '</button></div><input type="text" id="' + id +
+        '_action_title" data-camera-action-title maxlength="64" value="' + escapeHtml(row.action_title || '') +
+        '"></div><div><label for="' + id + '_action_icon_button">' + escapeHtml(cameraText('icon')) +
+        '</label><input type="hidden" id="' + id + '_action_icon" value="' + escapeHtml(row.action_icon || '') +
+        '"><button type="button" class="tile-icon-picker" id="' + id + '_action_icon_button" data-icon-input="' + id +
+        '_action_icon" data-icon-entry="1" data-icon-auto="' + escapeHtml(cameraActionAutoIcon(tab, row)) +
+        '" aria-haspopup="listbox"><i class="mdi mdi-' + escapeHtml(cameraActionIcon(tab, row)) + '"></i></button></div></div>' : '') +
+      '</div>';
   }
 
   function cameraEntryPlaceholder(editor) {
@@ -501,11 +599,28 @@
     select.value = String(shown);
   }
 
+  // The tile goes over to the chosen source with the first entry there. Until then it
+  // keeps the entries it has: choosing "Webcam" alone emptied a tile (#186). The default
+  // color follows a radar or a webcam unless another color was chosen.
+  function cameraFollowSource(tab) {
+    const editor = cameraEditor(tab);
+    if (editor.tile === editor.source) return;
+    if (cameraValidRows(editor.rows[editor.tile]).length && !cameraValidRows(editor.rows[editor.source]).length) return;
+    editor.tile = editor.source;
+    const color = document.getElementById(tab + '_tile_icon_color');
+    if (color && typeof setIconColorInput === 'function') {
+      const unset = color.dataset.unset !== '0';
+      if (editor.tile !== 'h' && unset) setIconColorInput(tab, CAMERA_SOURCE_COLOR);
+      else if (editor.tile === 'h' && !unset && String(color.value).toUpperCase() === CAMERA_SOURCE_COLOR) setIconColorInput(tab, '');
+      if (typeof syncIconColorFields === 'function') syncIconColorFields(tab);
+    }
+  }
+
   // The chosen entry into the tile's own fields, and every other derived field.
   function cameraSyncTile(tab) {
     const editor = cameraEditor(tab);
-    const valid = cameraValidRows(editor.rows[editor.source]);
-    const shown = editor.shows[editor.source];
+    const valid = cameraValidRows(editor.rows[editor.tile]);
+    const shown = editor.shows[editor.tile];
     const row = valid[shown === 'last' ? 0 : shown] || valid[0] || null;
     const entity = row ? cameraEntryEntity(row.kind, row.value) : '';
     const set = (suffix, value) => {
@@ -513,21 +628,21 @@
       if (input && input.value !== value) input.value = value;
     };
     set('_camera_entity', entity);
-    set('_camera_entries', cameraRecordOf(editor.rows[editor.source]));
+    set('_camera_entries', cameraRecordOf(editor.rows[editor.tile]));
     set('_tile_title', row ? normalizeTileTitle(cameraRowTitle(row)) : '');
     set('_tile_icon', row ? cameraTileIcon(row) : '');
     syncCameraFields(tab);
   }
 
   function cameraEntriesChanged(tab) {
+    cameraFollowSource(tab);
     cameraSyncTile(tab);
     updateTilePreview(tab);
     updateDraft(tab);
     scheduleAutoSave(tab);
   }
 
-  // Quelle: each source keeps its own rows while the panel is open; the default
-  // color follows a radar or a webcam unless another color was chosen.
+  // Quelle: each source keeps its own rows while the panel is open.
   function cameraSourceChanged(tab) {
     const editor = cameraEditor(tab);
     const source = ['r', 'w'].includes(document.getElementById(tab + '_camera_source')?.value)
@@ -538,13 +653,6 @@
     // Just picking the radar is enough: Home Assistant's home.
     if (source === 'r' && !editor.rows.r.length) {
       editor.rows.r.push({ kind: 'r', value: 'zone.home', title: '', icon: '', name: cameraText('placeHome'), line: 'Home Assistant' });
-    }
-    const color = document.getElementById(tab + '_tile_icon_color');
-    if (color && typeof setIconColorInput === 'function') {
-      const unset = color.dataset.unset !== '0';
-      if (source !== 'h' && unset) setIconColorInput(tab, CAMERA_SOURCE_COLOR);
-      else if (source === 'h' && !unset && String(color.value).toUpperCase() === CAMERA_SOURCE_COLOR) setIconColorInput(tab, '');
-      if (typeof syncIconColorFields === 'function') syncIconColorFields(tab);
     }
     renderCameraEntries(tab);
     cameraEntriesChanged(tab);
@@ -567,13 +675,14 @@
     const ask = () => {
       const fail = document.getElementById(tab + '_camera_entry_fail');
       const row = editor.rows.w[editor.open];
-      if (!fail || !row || !row.value) return;
+      // An address the Bridge never loads has its own message already.
+      if (!fail || !row || !row.value || cameraWebcamRefused(row.value)) return;
       fetch('/api/camera_sources')
         .then(res => (res.ok ? res.json() : null))
         .then(status => {
           const id = cameraEntryEntity('w', row.value).slice(7);
           const current = document.getElementById(tab + '_camera_entry_fail');
-          if (!current || !id) return;
+          if (!current || !id || cameraWebcamRefused(row.value)) return;
           const state = status?.src?.[id];
           current.textContent = cameraText(state === 'blocked' ? 'siteBlocked' : 'noPictureFound');
           current.hidden = state !== 'none' && state !== 'blocked';
@@ -687,6 +796,14 @@
       cameraEntriesChanged(tab);
       return;
     }
+    if (target.closest('[data-camera-action-auto]') && row) {
+      row.action_title = cameraActionAuto(tab, row) ? '' : cameraActionName(tab, row);
+      const title = document.getElementById(tab + '_camera_entry_action_title');
+      if (title) title.value = row.action_title;
+      cameraShowActionAuto(tab, row);
+      cameraEntriesChanged(tab);
+      return;
+    }
     if (target.closest('[data-camera-auto]') && row) {
       row.title = row.title ? '' : cameraRowTitle(row);
       const title = document.getElementById(tab + '_camera_entry_title');
@@ -711,6 +828,19 @@
     const editor = cameraEditor(tab);
     const row = editor.rows[editor.source][editor.open];
     if (!row) return;
+    if (target.matches('[data-camera-action-title]')) {
+      row.action_title = target.value;
+      cameraShowActionAuto(tab, row);
+      cameraEntriesChanged(tab);
+      return;
+    }
+    if (target.id === tab + '_camera_entry_action_icon') {
+      row.action_icon = target.value;
+      const button = document.getElementById(tab + '_camera_entry_action_icon_button');
+      if (button) button.innerHTML = '<i class="mdi mdi-' + escapeHtml(cameraActionIcon(tab, row)) + '"></i>';
+      cameraEntriesChanged(tab);
+      return;
+    }
     if (target.matches('[data-camera-title]')) {
       row.title = target.value === row.name ? '' : target.value;
     } else if (target.matches('[data-camera-coordinate]')) {
@@ -726,7 +856,10 @@
       row.name = host;
       row.line = host;
       const fail = document.getElementById(tab + '_camera_entry_fail');
-      if (fail) fail.hidden = true;
+      if (fail) {
+        fail.textContent = cameraText('onlyHttps');
+        fail.hidden = !cameraWebcamRefused(row.value, true);
+      }
       if (!row.title) {
         const title = document.getElementById(tab + '_camera_entry_title');
         if (title) title.value = host;
@@ -746,10 +879,38 @@
     cameraEntriesChanged(tab);
   });
 
-  // The entity picker of the open entry.
+  // The "Auto" of the button's title, lit while the title is the target's name.
+  function cameraShowActionAuto(tab, row) {
+    const auto = document.querySelector('#' + tab + '_camera_list [data-camera-action-auto]');
+    const on = cameraActionAuto(tab, row);
+    auto?.classList.toggle('on', on);
+    auto?.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+
+  // The entity pickers of the open entry: its source and its button.
   document.addEventListener('change', event => {
     const target = event.target;
     const tab = cameraTabOf(target);
+    if (tab && target.id === tab + '_camera_entry_action') {
+      const editor = cameraEditor(tab);
+      const row = editor.rows[editor.source][editor.open];
+      if (!row) return;
+      const before = row.action;
+      // A title on "Auto" follows the new target's name.
+      const auto = cameraActionAuto(tab, { action: before, action_title: row.action_title });
+      row.action = target.value || '';
+      if (!row.action) {
+        row.action_title = '';
+        row.action_icon = '';
+      } else if (auto) {
+        row.action_title = cameraActionName(tab, row);
+      }
+      if (row.action && before && row.action !== before) renderCameraEntries(tab);
+      // Title and icon show with a button only.
+      if (!before !== !row.action) renderCameraEntries(tab);
+      cameraEntriesChanged(tab);
+      return;
+    }
     if (!tab || target.id !== tab + '_camera_entry_value') return;
     const editor = cameraEditor(tab);
     const row = editor.rows[editor.source][editor.open];

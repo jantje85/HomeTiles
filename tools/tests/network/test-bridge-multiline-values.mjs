@@ -24,6 +24,10 @@ const fn = (source, name) => {
   return found.source;
 };
 
+const adminUtils = read('src/web/server/web_admin_utils.h').replace(/\r\n/g, '\n');
+const escapedText = adminUtils.slice(adminUtils.indexOf('class EscapedText {'),
+  adminUtils.indexOf('\n};\n', adminUtils.indexOf('class EscapedText {')) + 4);
+
 const harness = String.raw`
 #include <algorithm>
 #include <cassert>
@@ -31,6 +35,7 @@ const harness = String.raw`
 #include <cstdio>
 #include <map>
 #include <string>
+#include "src/core/json_scan.h"
 #include "src/network/bridge/map_value.h"
 
 class String : public std::string {
@@ -49,6 +54,7 @@ class String : public std::string {
     if (a == npos) { clear(); return; }
     *this = substr(a, find_last_not_of(" \t\r\n") - a + 1);
   }
+  void concat(const char* text, unsigned int length) { append(text, length); }
   void toLowerCase() { for (auto& c : *this) c = (char)std::tolower((unsigned char)c); }
 };
 // The fixture's only escape is \n; full escape decoding is tested elsewhere.
@@ -66,6 +72,7 @@ using HaEntityKeyMap = std::map<std::string, std::string>;
 ${fn(bridge, 'extractStringField')}
 ${fn(bridge, 'parseSensorMetaSection')}
 ${fn(bridge, 'rebuildIndexFromBlob')}
+${escapedText}
 ${fn(utils, 'appendJsonEscaped')}
 ${fn(adminTiles, 'appendKeyValueMapJson')}
 

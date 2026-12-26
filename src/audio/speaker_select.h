@@ -14,10 +14,7 @@
 
 // Waveshare ESP32-P4-WIFI6-Touch-LCD boards (Waveshare BSPs): ES8311 codec,
 // NS4150B amplifier on GPIO53, ES7210 microphone ADC, the same pins on all.
-// Elecrow CrowPanel P4 (7B driver): its ES8311/amplifier wiring (I2S 21/22/23,
-// amplifier GPIO30 active low) is not ported yet, so no speaker board.
-#if defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
-#elif defined(DEVICE_WAVESHARE_TOUCH_LCD_7B)
+#if defined(DEVICE_WAVESHARE_TOUCH_LCD_7B)
 #define HOMETILES_SPEAKER_BOARD "src/devices/waveshare_touch_lcd_7b/speaker_board.h"
 #elif defined(DEVICE_WAVESHARE_TOUCH_LCD_8)
 #define HOMETILES_SPEAKER_BOARD "src/devices/waveshare_touch_lcd_8/speaker_board.h"
@@ -40,10 +37,20 @@
 #define HOMETILES_SPEAKER_BOARD "src/devices/guition_jc8012p4a1_v2/speaker_board.h"
 #elif defined(DEVICE_GUITION_JC1060P470C_V2)
 #define HOMETILES_SPEAKER_BOARD "src/devices/guition_jc1060p470c_v2/speaker_board.h"
+#elif defined(DEVICE_GUITION_JC1060P470C_V3)
+#define HOMETILES_SPEAKER_BOARD "src/devices/guition_jc1060p470c_v3/speaker_board.h"
 #elif defined(DEVICE_GUITION_JC4880P443_PORTRAIT)
 #define HOMETILES_SPEAKER_BOARD "src/devices/guition_jc4880p443_portrait/speaker_board.h"
 // M5Stack Tab5 (Espressif BSP, M5Unified): ES8388 codec, ES7210 microphone
 // ADC; the codecs and the amplifier enable sit behind M5Unified's I2C.
+// Elecrow CrowPanel Advanced 10.1 (Elecrow wiki and IDF lesson 11): a
+// codec-less I2S amplifier and a PDM microphone on the P4's PDM receiver.
+#elif defined(DEVICE_ELECROW_CROWPANEL_10_1)
+#define HOMETILES_SPEAKER_BOARD "src/devices/elecrow_crowpanel_10_1/speaker_board.h"
+#define HOMETILES_SPEAKER_PDM_MIC 1
+#elif defined(DEVICE_ELECROW_CROWPANEL_10_1_V10)
+#define HOMETILES_SPEAKER_BOARD "src/devices/elecrow_crowpanel_10_1_v10/speaker_board.h"
+#define HOMETILES_SPEAKER_PDM_MIC 1
 #elif defined(DEVICE_M5STACKS_TAB5)
 #define HOMETILES_SPEAKER_BOARD "src/devices/m5stacks_tab5/speaker_board.h"
 #define HOMETILES_CODEC_BUS_BY_BOARD 1

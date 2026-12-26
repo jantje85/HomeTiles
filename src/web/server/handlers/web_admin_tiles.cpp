@@ -477,9 +477,11 @@ void WebAdminServer::handleGetTiles() {
   if (screensaver_grid) {
     grid = screensaverConfig.tileGrid();
     // The active layout's places (screensaver_places.h), the export the
-    // classic ones. Its tiles carry their key in the layout file as ID (the
-    // layout window's places).
-    if (server.arg("layout") != "classic") screensaver_places::overlay(grid);
+    // classic ones with their marks (markClassicStorage does it for folders).
+    // Its tiles carry their key in the layout file as ID (the layout window's
+    // places).
+    screensaver_places::overlay(grid, server.arg("layout") == "classic" ? grid_layout::Layout::kClassic
+                                                                        : grid_layout::active());
     for (size_t i = 0; i < TILES_PER_GRID; ++i) {
       grid.tiles[i].view_id = grid.tiles[i].type == TILE_EMPTY ? 0 : screensaver_places::key(i);
     }
@@ -649,7 +651,7 @@ void WebAdminServer::handleGetTiles() {
 
     String json;
     appendTileJson(json, grid.tiles[index]);
-    sendChunkedResponse(server, 200, "application/json", json);
+    sendBesideDisplay(server, 200, "application/json", std::move(json));
     return;
   }
 
@@ -660,7 +662,7 @@ void WebAdminServer::handleGetTiles() {
   }
   json += "]";
 
-  sendChunkedResponse(server, 200, "application/json", json);
+  sendBesideDisplay(server, 200, "application/json", std::move(json));
 }
 
 
@@ -723,7 +725,8 @@ void WebAdminServer::handleSaveTiles() {
                                   server.arg("layout") != "classic";
   if (screensaver_grid) {
     *grid = screensaverConfig.tileGrid();
-    if (screensaver_layout) screensaver_places::overlay(*grid);
+    // In the classic places a tile without one takes no room.
+    screensaver_places::overlay(*grid, screensaver_layout ? grid_layout::active() : grid_layout::Layout::kClassic);
   } else {
     grid_loaded = classic_places ? tileConfig.loadFolderGridClassic(folder_id, *grid)
                                  : tileConfig.loadFolderGrid(folder_id, *grid);
@@ -923,7 +926,9 @@ void WebAdminServer::handleSaveTiles() {
   // no room (its stored place is only a valid placeholder).
   // A page's tile stays hidden: no place is written for it, it is not drawn
   // on Home (resolveLayoutPlaces, previewActiveFolderGrid).
-  tile.layout_hidden = page_tile || (classic_places && tile.type != TILE_EMPTY && server.arg("layout_hidden") == "1");
+  const bool screensaver_classic = screensaver_grid && !screensaver_layout;
+  tile.layout_hidden = page_tile || ((classic_places || screensaver_classic) && tile.type != TILE_EMPTY &&
+                                     server.arg("layout_hidden") == "1");
   tile_layouts::Place storage_spot{};
   const bool has_storage_spot = tile.layout_hidden && parseClassicStorageSpot(server.arg("layout_spot"), storage_spot);
   // A page's stored place may lie outside the shown grid or under a shown
@@ -959,9 +964,17 @@ void WebAdminServer::handleSaveTiles() {
     screensaver_places::take(*grid, *classic_grid, static_cast<size_t>(index));
   }
   TileGridConfig& saved_grid = classic_grid ? *classic_grid : *grid;
-  // An emptied slot's places in the other layouts go too.
-  if (screensaver_grid && !screensaver_layout && tile.type == TILE_EMPTY) {
-    screensaver_places::forget(static_cast<size_t>(index));
+  // An emptied slot's places in the other layouts go too. A tile written with
+  // its classic place has one now, an imported one without stays without.
+  if (screensaver_classic) {
+    const uint16_t key = screensaver_places::key(static_cast<size_t>(index));
+    if (tile.type == TILE_EMPTY) {
+      screensaver_places::forget(static_cast<size_t>(index));
+    } else if (has_storage_spot) {
+      tile_layouts::set(grid_layout::Layout::kClassic, folder_id, key, storage_spot);
+    } else {
+      tile_layouts::set_classic_hidden(folder_id, key, tile.layout_hidden);
+    }
   }
   const bool display_awake = !powerManager.isInSleep();
   const bool shown_before_save =
@@ -1072,7 +1085,7 @@ void WebAdminServer::handleSaveTiles() {
       response += "\"";
     }
     response += "}";
-    sendChunkedResponse(server, 200, "application/json", response);
+    sendBesideDisplay(server, 200, "application/json", std::move(response));
   } else {
     Serial.printf("[WebAdmin] Failed to save tile in folder %u[%d]\n", static_cast<unsigned>(folder_id), index);
     if (screensaver_grid) {
@@ -1127,7 +1140,7 @@ void WebAdminServer::handleReorderTiles() {
   const bool screensaver_layout = screensaver_grid && grid_layout::active() != grid_layout::Layout::kClassic;
   if (screensaver_grid) {
     grid = screensaverConfig.tileGrid();
-    if (screensaver_layout) screensaver_places::overlay(grid);
+    screensaver_places::overlay(grid);
   } else {
     grid_loaded = tileConfig.loadFolderGrid(folder_id, grid);
   }
@@ -1422,7 +1435,7 @@ void WebAdminServer::handleGetSensorValues() {
   json += "}";
   json += "}";
 
-  sendChunkedResponse(server, 200, "application/json", json);
+  sendBesideDisplay(server, 200, "application/json", std::move(json));
 }
 
 // Return the current HA Bridge entity lists as JSON entries {v: id, t: label}.
@@ -1479,19 +1492,20 @@ void WebAdminServer::handleGetEntityOptions() {
     }
     ids.push_back(id);
   };
-  auto appendLocalIds = [&](std::vector<String>& ids, HardwareIoType wanted) {
+  auto appendLocalIds = [&](std::vector<String>& ids, std::initializer_list<HardwareIoType> wanted) {
     for (uint8_t i = 0; i < hardwareIo.channelCount(); ++i) {
       String entity_id;
       String name;
       HardwareIoType type = HardwareIoType::Relay;
-      if (hardwareIo.localEntityInfo(i, entity_id, name, type) && type == wanted) {
+      if (hardwareIo.localEntityInfo(i, entity_id, name, type) &&
+          std::find(wanted.begin(), wanted.end(), type) != wanted.end()) {
         addUnique(ids, entity_id);
       }
     }
   };
 
   auto sensor_ids = parseSensorList(ha.sensors_text);
-  appendLocalIds(sensor_ids, HardwareIoType::Temperature);
+  appendLocalIds(sensor_ids, {HardwareIoType::Temperature, HardwareIoType::Dht, HardwareIoType::Humidity});
   appendList("sensors", sensor_ids);
   appendList("binary_sensors", parseSensorList(ha.binary_sensors_text));
   appendList("numbers", parseSensorList(ha.numbers_text));
@@ -1520,7 +1534,7 @@ void WebAdminServer::handleGetEntityOptions() {
   addUnique(switch_ids, kEntityScreensaverBrightness);
   addUnique(switch_ids, kEntityDisplayRotate);
   addUnique(switch_ids, kEntityDisplaySleep);
-  appendLocalIds(switch_ids, HardwareIoType::Relay);
+  appendLocalIds(switch_ids, {HardwareIoType::Relay, HardwareIoType::LedStrip});
   appendList("switches", switch_ids);
 
   // The panel's own energy sources: the released categories and its Energy
@@ -1558,31 +1572,22 @@ void WebAdminServer::handleGetEntityOptions() {
     }
   }
   json += "]}";
-  sendChunkedResponse(server, 200, "application/json", json);
+  sendBesideDisplay(server, 200, "application/json", std::move(json));
 }
 
 // Every icon name the panel can draw, one per line, for the icon picker
-// (tiles/tile-head.js). Streamed from the flash table in small chunks; the
-// browser keeps the list for the page.
+// (tiles/tile-head.js); the browser keeps the list for the page.
 void WebAdminServer::handleGetMdiIcons() {
   webAdminMarkActivity();
   server.sendHeader("Cache-Control", "private, max-age=3600");
-  server.sendHeader("Connection", "close");
-  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
-  server.send(200, "text/plain; charset=utf-8", "");
-  String chunk;
-  chunk.reserve(1600);
   const size_t count = mdiIconCount();
+  String names;
+  names.reserve(count * 20U);
   for (size_t i = 0; i < count; ++i) {
-    chunk += mdiIconName(i);
-    chunk += '\n';
-    if (chunk.length() >= 1400 || i + 1 == count) {
-      server.sendContent(chunk);
-      chunk = "";
-      yield();
-    }
+    names += mdiIconName(i);
+    names += '\n';
   }
-  server.sendContent("");
+  sendBesideDisplay(server, 200, "text/plain; charset=utf-8", std::move(names));
 }
 
 // The picker searches through the Bridge (network/bridge/entity_search.h):
@@ -1605,7 +1610,6 @@ void WebAdminServer::handleStartEntitySearch() {
   server.send(200, "application/json", json);
 }
 
-// How the Bridge's webcams fare, as the Bridge told it (entity_search.h).
 // The Sensor tile's "Tap opens" choices (tile_tap_target.h): the View
 // select's popup and full-screen targets with its names, and each Weather
 // tile's popup on today's hours.
@@ -1614,9 +1618,10 @@ void WebAdminServer::handleGetViewTargets() {
   server.sendHeader("Cache-Control", "no-store");
   String json;
   viewNavigationAppendTapTargets(json);
-  sendChunkedResponse(server, 200, "application/json", json);
+  sendBesideDisplay(server, 200, "application/json", std::move(json));
 }
 
+// How the Bridge's webcams fare, as the Bridge told it (entity_search.h).
 void WebAdminServer::handleGetCameraSources() {
   webAdminMarkActivity();
   server.sendHeader("Cache-Control", "no-store");
@@ -1654,7 +1659,7 @@ void WebAdminServer::handleGetEntitySearch() {
   // {"full":..,"more":..,"r":[...]} behind success and ready.
   String json = "{\"success\":true,\"ready\":true,";
   json += answer.substring(1);
-  sendChunkedResponse(server, 200, "application/json", json);
+  sendBesideDisplay(server, 200, "application/json", std::move(json));
 }
 
 // ========== Folder API ==========
@@ -1678,7 +1683,7 @@ void WebAdminServer::handleGetFolders() {
     json += "}";
   }
   json += "]";
-  sendChunkedResponse(server, 200, "application/json", json);
+  sendBesideDisplay(server, 200, "application/json", std::move(json));
 }
 
 // GET /api/layouts: the layout window's data. The active layout, every
@@ -1769,7 +1774,7 @@ void WebAdminServer::handleGetLayouts() {
             String(kept.row) + ",\"span_w\":" + String(kept.span_w) + ",\"span_h\":" + String(kept.span_h) + "}";
   }
   json += "}}";
-  sendChunkedResponse(server, 200, "application/json", json);
+  sendBesideDisplay(server, 200, "application/json", std::move(json));
 }
 
 namespace {
@@ -1816,6 +1821,14 @@ const char* readFolderPlaces(JsonObjectConst places, const TileGridConfig& grid,
       if (candidate.type != TILE_EMPTY && candidate.view_id == view) tile = &candidate;
     }
     if (!tile) continue;  // deleted meanwhile
+    // A page's folder tile is not on a bar layout's Home (applyLayoutPlaces):
+    // its place is neither checked nor kept, and the save removes it. A stale
+    // one (an export from v0.9.9 carried a page tile's old place under another
+    // tile) stopped every import with "Tile overlaps".
+    if (pages && tile->type == TILE_FOLDER &&
+        std::find(pages->begin(), pages->end(), getNavigateTargetId(*tile)) != pages->end()) {
+      continue;
+    }
     const bool inside = grid_layout::inside(screen, place.col, place.row, place.span_w, place.span_h);
     // The sizes the type allows (tile_geometry::supported without the
     // classic grid's bounds: the upright screen has more rows).
@@ -2002,6 +2015,8 @@ void WebAdminServer::handleSaveLayouts() {
     const bool home_pages = layout != grid_layout::Layout::kClassic && folder_id == TileConfig::rootFolderId();
     if (const char* error = readFolderPlaces(folder.value().as<JsonObjectConst>(), *grid, screen,
                                              home_pages ? &pages : nullptr, places)) {
+      Serial.printf("[WebAdmin] Layout %s refused: %s in folder %u\n", grid_layout::key(layout), error,
+                    static_cast<unsigned>(folder_id));
       sendJsonError(server, 409, error);
       return;
     }
@@ -2010,6 +2025,7 @@ void WebAdminServer::handleSaveLayouts() {
         std::any_of(places.begin(), places.end(), [&](const LayoutPlace& place) {
           return place.inside && place.place.row < screensaver_places::first_row(layout) - 0.001f;
         })) {
+      Serial.printf("[WebAdmin] Layout %s refused: a screensaver tile above its rows\n", grid_layout::key(layout));
       sendJsonError(server, 409, "Invalid place");
       return;
     }
@@ -2495,6 +2511,8 @@ void WebAdminServer::handleGetFolderTab() {
   }
 
   String json = "{\"success\":true,\"folder_id\":";
+  // A quote in every ten characters is escaped.
+  json.reserve(button_html.length() + tab_html.length() + tab_html.length() / 8U + 256U);
   json += String(folder_id);
   json += ",\"tab_id\":\"";
   appendJsonEscaped(json, tab_id);
@@ -2503,7 +2521,8 @@ void WebAdminServer::handleGetFolderTab() {
   json += "\",\"tab_html\":\"";
   appendJsonEscaped(json, tab_html);
   json += "\"}";
-  sendChunkedResponse(server, 200, "application/json", json);
+  tab_html = String();
+  sendBesideDisplay(server, 200, "application/json", std::move(json));
   webAdminMarkActivity();
 }
 

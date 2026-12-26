@@ -12,6 +12,8 @@
 // #define DEVICE_WAVESHARE_TOUCH_LCD_7B
 // #define DEVICE_WAVESHARE_TOUCH_LCD_8
 // #define DEVICE_WAVESHARE_TOUCH_LCD_10_1
+// #define DEVICE_WAVESHARE_S3_TOUCH_LCD_7
+// #define DEVICE_WAVESHARE_S3_TOUCH_LCD_7B
 // #define DEVICE_WAVESHARE_S3_TOUCH_LCD_4
 // #define DEVICE_WAVESHARE_S3_TOUCH_LCD_4B
 // #define DEVICE_LAYOUT_TEST_1024X600
@@ -21,20 +23,28 @@
 // #define DEVICE_GUITION_JC8012P4A1_V2
 // #define DEVICE_GUITION_JC1060P470C
 // #define DEVICE_GUITION_JC1060P470C_V2
+// #define DEVICE_GUITION_JC1060P470C_V3
 // #define DEVICE_GUITION_JC4880P443_PORTRAIT
 // #define DEVICE_GUITION_ESP32_4848S040
 // #define DEVICE_GOLDEN_SECURITY_GS_T3E_V2
+// #define DEVICE_GOLDEN_SECURITY_GS_T3E_V24
+// #define DEVICE_ELECROW_CROWPANEL_10_1
+// #define DEVICE_ELECROW_CROWPANEL_10_1_V10
+// #define DEVICE_BTT_PANDA_TOUCH
+// #define DEVICE_PANLEE_ZX3D95CE01S
+// #define DEVICE_GUITION_JC1060F570C
 #endif
 //
 // If nothing is selected, the project defaults to Waveshare 4B.
 
-// Elecrow CrowPanel Advanced 10.1" ESP32-P4 (DHE04310D, hardware V1.2):
-// the same EK79007 1024x600 panel and DSI timing as the Waveshare 7B, so it
-// builds the 7B driver. Its own touch, backlight, SD, ESP-Hosted pins and
-// firmware identity are selected inside that driver by this define
-// (src/devices/waveshare_touch_lcd_7b/crowpanel_p4_10_1.h).
-#if defined(DEVICE_ELECROW_CROWPANEL_P4_10_1) && !defined(DEVICE_WAVESHARE_TOUCH_LCD_7B)
-#define DEVICE_WAVESHARE_TOUCH_LCD_7B
+// This fork's CrowPanel Advanced 10.1" (DHE04310D, board V1.2): upstream's
+// CrowPanel driver (src/devices/elecrow_crowpanel_10_1) with its own firmware
+// identity, so no release image ever replaces the fork's tiles, and with what
+// this panel needed on the wall: VO4 on before the panel starts, one GT911
+// reset with INT low, the picture unturned, microSD at 20 MHz with a read
+// retry. Each spot there names this define.
+#if defined(DEVICE_ELECROW_CROWPANEL_P4_10_1) && !defined(DEVICE_ELECROW_CROWPANEL_10_1)
+#define DEVICE_ELECROW_CROWPANEL_10_1
 #endif
 
 #if defined(DEVICE_TAB5) && !defined(DEVICE_M5STACKS_TAB5)
@@ -52,6 +62,8 @@
      defined(DEVICE_WAVESHARE_TOUCH_LCD_7B) + \
      defined(DEVICE_WAVESHARE_TOUCH_LCD_8) + \
      defined(DEVICE_WAVESHARE_TOUCH_LCD_10_1) + \
+     defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_7) + \
+     defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_7B) + \
      defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_4) + \
      defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_4B) + \
      defined(DEVICE_LAYOUT_TEST_1024X600) + \
@@ -61,9 +73,16 @@
      defined(DEVICE_GUITION_JC8012P4A1_V2) + \
      defined(DEVICE_GUITION_JC1060P470C) + \
      defined(DEVICE_GUITION_JC1060P470C_V2) + \
+     defined(DEVICE_GUITION_JC1060P470C_V3) + \
      defined(DEVICE_GUITION_JC4880P443_PORTRAIT) + \
      defined(DEVICE_GUITION_ESP32_4848S040) + \
-     defined(DEVICE_GOLDEN_SECURITY_GS_T3E_V2)) > 1
+     defined(DEVICE_GOLDEN_SECURITY_GS_T3E_V2) + \
+     defined(DEVICE_GOLDEN_SECURITY_GS_T3E_V24) + \
+     defined(DEVICE_ELECROW_CROWPANEL_10_1) + \
+     defined(DEVICE_ELECROW_CROWPANEL_10_1_V10) + \
+     defined(DEVICE_BTT_PANDA_TOUCH) + \
+     defined(DEVICE_PANLEE_ZX3D95CE01S) + \
+     defined(DEVICE_GUITION_JC1060F570C)) > 1
 #error "Select only one device target."
 #endif
 
@@ -74,6 +93,8 @@
     !defined(DEVICE_WAVESHARE_TOUCH_LCD_7B) && \
     !defined(DEVICE_WAVESHARE_TOUCH_LCD_8) && \
     !defined(DEVICE_WAVESHARE_TOUCH_LCD_10_1) && \
+    !defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_7) && \
+    !defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_7B) && \
     !defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_4) && \
     !defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_4B) && \
     !defined(DEVICE_LAYOUT_TEST_1024X600) && \
@@ -83,9 +104,16 @@
     !defined(DEVICE_GUITION_JC8012P4A1_V2) && \
     !defined(DEVICE_GUITION_JC1060P470C) && \
     !defined(DEVICE_GUITION_JC1060P470C_V2) && \
+    !defined(DEVICE_GUITION_JC1060P470C_V3) && \
     !defined(DEVICE_GUITION_JC4880P443_PORTRAIT) && \
     !defined(DEVICE_GUITION_ESP32_4848S040) && \
     !defined(DEVICE_GOLDEN_SECURITY_GS_T3E_V2) && \
+    !defined(DEVICE_GOLDEN_SECURITY_GS_T3E_V24) && \
+    !defined(DEVICE_ELECROW_CROWPANEL_10_1) && \
+    !defined(DEVICE_ELECROW_CROWPANEL_10_1_V10) && \
+    !defined(DEVICE_BTT_PANDA_TOUCH) && \
+    !defined(DEVICE_PANLEE_ZX3D95CE01S) && \
+    !defined(DEVICE_GUITION_JC1060F570C) && \
     defined(HOMETILES_CI_TARGET)
 #error "HOMETILES_CI_TARGET requires one DEVICE_* build flag."
 #endif
@@ -97,6 +125,8 @@
     !defined(DEVICE_WAVESHARE_TOUCH_LCD_7B) && \
     !defined(DEVICE_WAVESHARE_TOUCH_LCD_8) && \
     !defined(DEVICE_WAVESHARE_TOUCH_LCD_10_1) && \
+    !defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_7) && \
+    !defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_7B) && \
     !defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_4) && \
     !defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_4B) && \
     !defined(DEVICE_LAYOUT_TEST_1024X600) && \
@@ -106,9 +136,16 @@
     !defined(DEVICE_GUITION_JC8012P4A1_V2) && \
     !defined(DEVICE_GUITION_JC1060P470C) && \
     !defined(DEVICE_GUITION_JC1060P470C_V2) && \
+    !defined(DEVICE_GUITION_JC1060P470C_V3) && \
     !defined(DEVICE_GUITION_JC4880P443_PORTRAIT) && \
     !defined(DEVICE_GUITION_ESP32_4848S040) && \
     !defined(DEVICE_GOLDEN_SECURITY_GS_T3E_V2) && \
+    !defined(DEVICE_GOLDEN_SECURITY_GS_T3E_V24) && \
+    !defined(DEVICE_ELECROW_CROWPANEL_10_1) && \
+    !defined(DEVICE_ELECROW_CROWPANEL_10_1_V10) && \
+    !defined(DEVICE_BTT_PANDA_TOUCH) && \
+    !defined(DEVICE_PANLEE_ZX3D95CE01S) && \
+    !defined(DEVICE_GUITION_JC1060F570C) && \
     !defined(HOMETILES_CI_TARGET)
 #define DEVICE_WAVESHARE_4B
 #endif
@@ -141,20 +178,22 @@
 #define DEVICE_WAVESHARE_P4_DSI_BOARD
 #endif
 
-// Both JC1060 panel revisions share board-level storage, touch, backlight and
-// lifecycle behavior. Their panel reset pin, timing and init table stay in
-// separate exact device drivers.
+// The JC1060P470C V3 keeps its exact P4 silicon identity and driver while
+// using the same proven panel wiring and timing as V2.
 #if defined(DEVICE_GUITION_JC1060P470C) || \
-    defined(DEVICE_GUITION_JC1060P470C_V2)
+    defined(DEVICE_GUITION_JC1060P470C_V2) || \
+    defined(DEVICE_GUITION_JC1060P470C_V3)
 #define DEVICE_GUITION_JC1060P470C_FAMILY
 #endif
 
 // Built-in camera on every ESP32-P4 board with a camera: the Guition
-// JC8012P4A1 V2 and V1 cameras and the JC1060P470C V2 / JC4880P443 CSI
+// JC8012P4A1 V2 and V1 cameras and the JC1060P470C V2 / V3 and JC4880P443 CSI
 // connectors (OV02C10), the Waveshare 8-inch, 7-inch and 10.1-inch front
 // cameras and the OV5647 CSI connectors of the Waveshare 7B, 4.3-inch, 5-inch
-// and 4B, and the M5Stack Tab5 camera (SC202CS/SC2356). The camera stays off
-// until the user enables it in the Web Admin; only then is the sensor probed.
+// and 4B, the M5Stack Tab5 camera (SC202CS/SC2356) and the Elecrow CrowPanel
+// 10.1 CSI connector (SC2336). The V3's contributor confirmed its camera with
+// the V3's own board driver. The camera stays off until the user enables it
+// in the Web Admin; only then is the sensor probed.
 // The original-panel JC1060P470C (board identity unproven) and the ESP32-S3
 // boards keep the capture path out.
 #if defined(DEVICE_GUITION_JC8012P4A1_V2) || \
@@ -167,15 +206,12 @@
     defined(DEVICE_WAVESHARE_4B) || \
     defined(DEVICE_GUITION_JC8012P4A1) || \
     defined(DEVICE_GUITION_JC1060P470C_V2) || \
+    defined(DEVICE_GUITION_JC1060P470C_V3) || \
     defined(DEVICE_GUITION_JC4880P443_PORTRAIT) || \
+    defined(DEVICE_ELECROW_CROWPANEL_10_1) || \
+    defined(DEVICE_ELECROW_CROWPANEL_10_1_V10) || \
     defined(DEVICE_M5STACKS_TAB5)
 #define HOMETILES_LOCAL_CAMERA 1
-#endif
-
-// The CrowPanel P4 has an SC2336 sensor on its own SCCB bus (GPIO12/13), not
-// the 7B's OV5647: no camera until that sensor is ported.
-#if defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
-#undef HOMETILES_LOCAL_CAMERA
 #endif
 
 // Native ESP-IDF MIPI-DSI profiles share the same two-framebuffer camera
@@ -191,7 +227,10 @@
     defined(DEVICE_GUITION_JC8012P4A1_V2) || \
     defined(DEVICE_GUITION_JC1060P470C) || \
     defined(DEVICE_GUITION_JC1060P470C_V2) || \
-    defined(DEVICE_GUITION_JC4880P443_PORTRAIT)
+    defined(DEVICE_GUITION_JC1060P470C_V3) || \
+    defined(DEVICE_GUITION_JC4880P443_PORTRAIT) || \
+    defined(DEVICE_ELECROW_CROWPANEL_10_1) || \
+    defined(DEVICE_ELECROW_CROWPANEL_10_1_V10)
 #define DEVICE_P4_IDF_DSI
 #endif
 
@@ -201,33 +240,62 @@
 // brightness floor and the compact dropdown arrow. Each board has its own
 // driver, pins, profile and firmware identity.
 #if defined(DEVICE_GUITION_ESP32_4848S040) || \
-    defined(DEVICE_GOLDEN_SECURITY_GS_T3E_V2)
+    defined(DEVICE_GOLDEN_SECURITY_GS_T3E_V2) || \
+    defined(DEVICE_GOLDEN_SECURITY_GS_T3E_V24) || \
+    defined(DEVICE_PANLEE_ZX3D95CE01S)
 #define DEVICE_GUITION_ESP32_4848S040_FAMILY
 #endif
 
-// The 480x480 ESP32-S3 RGB boards share only proven S3 framebuffer,
-// storage and OTA lifecycle handling. Panel wiring and init remain separate.
+// The ESP32-S3 RGB boards share the proven S3 memory, framebuffer, storage
+// and OTA lifecycle handling (the name dates from the 480x480 boards; the
+// 800x480 Panda Touch and Waveshare S3 7-inch and the 1024x600 Waveshare S3
+// 7B belong to it too). Panel wiring and init remain separate.
 #if defined(DEVICE_GUITION_ESP32_4848S040) || \
     defined(DEVICE_GOLDEN_SECURITY_GS_T3E_V2) || \
+    defined(DEVICE_GOLDEN_SECURITY_GS_T3E_V24) || \
+    defined(DEVICE_PANLEE_ZX3D95CE01S) || \
     defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_4) || \
-    defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_4B)
+    defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_4B) || \
+    defined(DEVICE_BTT_PANDA_TOUCH) || \
+    defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_7) || \
+    defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_7B)
 #define DEVICE_ESP32_S3_RGB_480
+#endif
+
+// Both 7-inch S3 boards of Waveshare: a fixed landscape scan the driver turns
+// in software, the touch point included.
+#if defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_7) || \
+    defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_7B)
+#define DEVICE_WAVESHARE_S3_TOUCH_LCD_7_FAMILY
 #endif
 
 #if defined(DEVICE_LAYOUT_TEST_1024X600) || \
     defined(DEVICE_WAVESHARE_TOUCH_LCD_7B) || \
     defined(DEVICE_GUITION_JC1060P470C) || \
-    defined(DEVICE_GUITION_JC1060P470C_V2)
+    defined(DEVICE_GUITION_JC1060P470C_V2) || \
+    defined(DEVICE_GUITION_JC1060P470C_V3) || \
+    defined(DEVICE_ELECROW_CROWPANEL_10_1) || \
+    defined(DEVICE_ELECROW_CROWPANEL_10_1_V10) || \
+    defined(DEVICE_GUITION_JC1060F570C) || \
+    defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_7B)
 #define DEVICE_LAYOUT_1024X600
 #endif
 
+// This is the small-panel layout class, not a 480 px width class: the
+// Waveshare 4.3" uses it with an 800x480 panel. The S3 7" board has the same
+// 800x480 panel and needs the same 2/3 UI scale instead of the 720x720
+// identity geometry, which rendered fonts and popups larger than the panel.
 #if defined(DEVICE_LAYOUT_TEST_480X480) || \
     defined(DEVICE_WAVESHARE_TOUCH_LCD_4_3) || \
+    defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_7) || \
     defined(DEVICE_GUITION_JC4880P443_PORTRAIT) || \
     defined(DEVICE_GUITION_ESP32_4848S040) || \
     defined(DEVICE_GOLDEN_SECURITY_GS_T3E_V2) || \
+    defined(DEVICE_GOLDEN_SECURITY_GS_T3E_V24) || \
+    defined(DEVICE_PANLEE_ZX3D95CE01S) || \
     defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_4) || \
-    defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_4B)
+    defined(DEVICE_WAVESHARE_S3_TOUCH_LCD_4B) || \
+    defined(DEVICE_BTT_PANDA_TOUCH)
 #define DEVICE_LAYOUT_480X480
 #endif
 

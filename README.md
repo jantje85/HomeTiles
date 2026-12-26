@@ -8,68 +8,87 @@
 Touch dashboards for Home Assistant on ESP32 displays.<br>
 Lights, climate, sensors, energy, weather, cameras and more on a 4 to 10.1 inch touch screen.
 
-<a href="https://galusperes.github.io/"><img src="docs/images/readme-nav-docs.png" alt="Documentation" height="42"></a>
-<a href="https://galusperes.github.io/installer/"><img src="docs/images/readme-nav-flasher.png" alt="Online flasher" height="42"></a>
-<a href="https://github.com/GalusPeres/HomeTiles/releases/latest"><img src="docs/images/readme-nav-release-v097.png" alt="Latest release" height="42"></a>
-<a href="https://buymeacoffee.com/galusperes"><img src="docs/images/readme-nav-coffee.png" alt="Buy Me a Coffee" height="42"></a>
-<a href="LICENSE"><img src="docs/images/readme-nav-license.png" alt="MIT License" height="42"></a>
+<a href="https://galusperes.github.io/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-nav-demo.png"><img src="docs/images/readme-nav-demo-light.png" alt="Live demo" height="42"></picture></a>
+<a href="https://galusperes.github.io/first-dashboard/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-nav-docs.png"><img src="docs/images/readme-nav-docs-light.png" alt="Documentation" height="42"></picture></a>
+<a href="https://galusperes.github.io/#flash"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-nav-flasher.png"><img src="docs/images/readme-nav-flasher-light.png" alt="Online flasher" height="42"></picture></a>
+<a href="https://github.com/GalusPeres/HomeTiles/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-nav-firmware-v0912.png"><img src="docs/images/readme-nav-firmware-v0912-light.png" alt="Firmware v0.9.12" height="42"></picture></a>
+<a href="https://github.com/GalusPeres/HomeTiles-Bridge"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-nav-bridge-v0912.png"><img src="docs/images/readme-nav-bridge-v0912-light.png" alt="HomeTiles Bridge v0.9.12" height="42"></picture></a>
+<a href="https://buymeacoffee.com/galusperes"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-nav-coffee.png"><img src="docs/images/readme-nav-coffee-light.png" alt="Buy Me a Coffee" height="42"></picture></a>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-hero-v090-dark.png">
-  <img src="docs/images/readme-hero-v090-light.png" alt="HomeTiles Home page on a 10.1 inch display, and in the light theme on a display mounted upright. Every tile opens a popup with its controls and history." width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-hero-v0912-dark.png">
+  <img src="docs/images/readme-hero-v0912-light.png" alt="The Home page on a 10.1 inch panel: lights, weather, music, power flow, blinds, a timer and sensors" width="100%">
 </picture>
 
 </div>
 
-## Screenshots
+## Features
 
-### Popups
+- **Runs on the panel itself.** The firmware draws the dashboard, no tablet and no browser on the wall.
+- **Set up in your browser.** Place the tiles in the Web Admin and see them the way the panel shows them. No YAML.
+- **Direct link to Home Assistant.** Encrypted and in your own network, without a cloud or an MQTT broker.
+- **24 tile types,** from switches, climate and media to power flow, cameras, locks and a robot vacuum. [See all tiles](https://galusperes.github.io/tiles/)
+- **Dark and light theme, landscape and upright, nine languages,** and updates over WiFi.
 
-<img src="docs/images/readme-popups-v090.png" alt="Popups for a light, climate and weather in the dark theme, and for sensor history, a lock and media in the light theme" width="100%">
+No panel yet? Try the [live demo](https://galusperes.github.io/) in your browser.
 
-### Tiles
+## Supported panels
 
-<img src="docs/images/v09-tiles.png" alt="Tiles for weather, lights, a fan, sensors, a vacuum, a lock, a coffee machine and status chips" width="100%">
-
-### Web Admin
-
-Build the dashboard in the browser; the Web Admin preview matches the display.
-
-<img src="docs/images/readme-webadmin-v090.png" alt="Web Admin with the live preview of the Home page, its page fields and the tile settings" width="100%">
-
-## New in v0.9.0
-
-<p align="center">
-<img src="docs/images/v09-overview.png" alt="Page overview" width="48%">
-<img src="docs/images/v09-settings-0.png" alt="Settings on the display" width="48%"><br>
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-caption-v09-row1-dark.svg">
-  <img src="docs/images/readme-caption-v09-row1-light.svg" alt="Page overview · Settings on the display" width="97%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-sizes-dark.png">
+  <img src="docs/images/readme-sizes-light.png" alt="The same dashboard on panels with 10.1, 8, 7, 5, 4.3 and 4 inches, to scale" width="100%">
 </picture>
-</p>
 
-- **[Direct link to Home Assistant](https://galusperes.github.io/installer/#set-up-the-display):** press Pair on the display and add it in Home Assistant. No MQTT broker needed; existing MQTT setups keep working.
-- **[Head bar and pages](https://galusperes.github.io/device-ui/#head-bar-and-pages):** fewer, larger tiles under a head with title, time and gear, up to five folders as pages beside Home, and an [upright layout](https://galusperes.github.io/device-ui/#layouts) for ESP32-P4 displays.
-- **[Light theme](https://galusperes.github.io/device-ui/#light-theme):** Dark, Light or Automatic, on the display and in the Web Admin.
-- **[New Settings](https://galusperes.github.io/device-ui/#settings):** on the display, with a first-start setup in four steps.
-- **[Entity picker](https://galusperes.github.io/web-admin/#creating-a-tile):** searches every entity like Home Assistant, with Recent and Favorites on top.
-- **[Clock](https://galusperes.github.io/tiles/#clock) and [Camera](https://galusperes.github.io/tiles/#camera) tiles:** analog and wall clocks, camera tiles that show the picture, and cameras in full screen.
+| Size | Panels |
+| --- | --- |
+| **10.1&nbsp;inch** | **Guition JC8012P4A1** · Waveshare LCD-10.1 (P4) · Elecrow CrowPanel Advanced 10.1 |
+| **8&nbsp;inch** | **Waveshare LCD-8 (P4)** |
+| **7&nbsp;inch** | Guition JC1060P470C · Waveshare LCD-7B (P4 and S3) · Guition JC1060F570C\* · Waveshare LCD-7 (P4 and S3)\* |
+| **5&nbsp;inch** | **M5Stack Tab5** · BIGTREETECH Panda Touch · Waveshare LCD-5 (P4) |
+| **4.3&nbsp;inch** | Guition JC4880P443 · Waveshare LCD-4.3 (P4) |
+| **4&nbsp;inch** | **Waveshare LCD-4B (P4)** · Waveshare LCD-4B (S3) · Waveshare LCD-4 (S3) · Waveshare 86 Panel ETH-2RO · **Guition ESP32-4848S040** · Golden Security GS-T3E · Panlee ZX3D95CE01S |
 
-## Updating from v0.8.0
-
-1. Update HomeTiles Bridge to v0.9.0 and [export your dashboard](https://galusperes.github.io/web-admin/#import-export), then update the display.
-2. **No MQTT broker needed:** on the display, tap **Pair** under **Settings → System → Security**. Home Assistant shows **Connect the panel**; select **Submit** and compare the number. [More](https://galusperes.github.io/advanced-setup/#moving-from-mqtt-to-the-direct-link)
-3. **Every entity in the picker:** on the display, tap **Allow** next to **Web Admin password** under **Settings → System → Security**, then set the password in the Web Admin under **Settings → System** within two minutes. [More](https://galusperes.github.io/advanced-setup/#choosing-entities)
-4. **New layout:** your tiles stay in the classic layout. In the Web Admin, open **Global → Change layout**, place the tiles for the head bar layout and select **Switch**. [More](https://galusperes.github.io/web-admin/#layouts)
-
-[All changes](docs/releases/v0.9.0.md)
+**Bold:** the maintainer's own panels, every version is tested on them completely.<br>
+\* New, not or only partly confirmed on a real panel yet. Some panels come in several revisions with their own firmware: see the [full list](https://galusperes.github.io/panels/) and [which one to buy](https://galusperes.github.io/panels/#which-one).
 
 ## Get started
 
-You need a compatible display, Home Assistant and [HomeTiles Bridge](https://github.com/GalusPeres/HomeTiles-Bridge).
+1. **[Flash the panel](https://galusperes.github.io/#flash)** in Chrome or Edge with a USB cable.
+2. **Install [HomeTiles Bridge](https://github.com/GalusPeres/HomeTiles-Bridge)** in Home Assistant through the Marketplace (HACS before Home Assistant 2026.11):
 
-1. Find your exact model in the [device list](https://galusperes.github.io/#device-support).
-2. Follow the [installation](https://galusperes.github.io/installer/): flash the display in the browser, install the Bridge, pair the display and add your tiles.
+   [![Open your Home Assistant instance and open the HomeTiles Bridge repository in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=GalusPeres&repository=HomeTiles-Bridge&category=integration)
+
+3. **Pair the panel:** Home Assistant finds it, and both show the same number.
+4. **Add your tiles** in the Web Admin: [your first dashboard](https://galusperes.github.io/first-dashboard/)
+
+## Screenshots
+
+### Pages
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-pages-v0912-dark.png">
+  <img src="docs/images/readme-pages-v0912-light.png" alt="Four pages: lights by room, climate and blinds, energy with power flow and graphs, and the house with lock, alarm, vacuum and a camera" width="100%">
+</picture>
+
+### Popups
+
+<img src="docs/images/readme-popups-v099.png" alt="Popups for a light, climate, weather, the media player and its speakers, sensor history in the light theme, the rain radar, a webcam and a robot vacuum" width="100%">
+
+### Web Admin
+
+<img src="docs/images/readme-webadmin-v0912.webp" alt="Web Admin with the live preview of the Home page and the settings of the selected tile" width="100%">
+
+## New in v0.9.12
+
+- **Live video on tiles:** a Camera tile can play its camera right on the page.
+- **Faster on every panel:** pages, popups, sliders and camera pictures.
+- **Swipe animation:** the page follows your finger, if you switch it on.
+- **Night mode:** dimmer or off between two times.
+- **Buttons, rotary encoders, DHT sensors and LED strips** on panels with free pins.
+- **Import** also fits a dashboard to a smaller panel.
+- **[HomeTiles for Windows](https://galusperes.github.io/windows/):** no panel yet? Run it on your PC (preview).
+
+[All changes](https://github.com/GalusPeres/HomeTiles/releases) · [Coming from v0.8.0 or older](https://galusperes.github.io/advanced-setup/#from-mqtt)
 
 ## Help
 

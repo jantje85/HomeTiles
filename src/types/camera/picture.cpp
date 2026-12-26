@@ -8,7 +8,9 @@
 #include <vector>
 
 #include "src/core/power/power_manager.h"
+#include "src/core/display/display_manager.h"
 #include "src/network/bridge/bridge_images.h"
+#include "src/network/bridge/ha_bridge_config.h"
 #include "src/network/mqtt/mqtt_handlers.h"
 #include "src/network/network_manager.h"
 #include "src/tiles/config/tile_geometry.h"
@@ -16,7 +18,9 @@
 #include "src/tiles/runtime/tile_icon_disc.h"
 #include "src/tiles/runtime/tile_icon_source.h"
 #include "src/tiles/runtime/tile_renderer_fonts.h"
+#include "src/types/camera/tile_video.h"
 #include "src/types/vacuum/vacuum_map.h"
+#include "src/ui/navigation/page_slide.h"
 #include "src/ui/popups/camera/camera_popup.h"
 #include "src/ui/popups/popup_shell.h"
 #include "src/ui/screensaver/image_screensaver.h"
@@ -37,8 +41,16 @@ struct PictureTile {
   lv_obj_t* pill = nullptr;
   lv_image_dsc_t* dsc = nullptr;
   String entity;
-  uint16_t width = 0;  // the card's size = the picture's
+  uint16_t width = 0;  // the card's size
   uint16_t height = 0;
+  // The picture's: the card's, a video's in steps of 16 and evenly over it.
+  uint16_t picture_w = 0;
+  uint16_t picture_h = 0;
+  int left() const { return (picture_w - width) / 2; }
+  int top() const { return (picture_h - height) / 2; }
+  // The camera's video while its tile is on screen (tile_video.h).
+  tile_video::Player* video = nullptr;
+  bool plays = false;
   uint8_t fit = bridge_images::kFill;
   uint8_t every = bridge_images::kEveryDefault;
   uint8_t transparency = 0;
@@ -62,7 +74,7 @@ constexpr uint32_t kTopicsEveryMs = 500;
 // 2026-10-11). The newest few; the rest and old ones are freed.
 struct Parked {
   String entity;
-  uint16_t width = 0;
+  uint16_t width = 0;  // the picture's
   uint16_t height = 0;
   uint8_t fit = bridge_images::kFill;
   char key[bridge_images::kKeyLength + 1] = "";
@@ -75,25 +87,16 @@ std::vector<Parked> g_parked;
 constexpr size_t kParkedMax = 2;
 constexpr uint32_t kParkedMs = 10000;
 
-void free_dsc(lv_image_dsc_t*& dsc) {
-  if (!dsc) return;
-  // LVGL caches decoded images by address (free_media_cover_dsc).
-  lv_image_cache_drop(dsc);
-  free(const_cast<uint8_t*>(dsc->data));
-  free(dsc);
-  dsc = nullptr;
-}
-
 void park(PictureTile& tile) {
   if (!tile.dsc) return;
   if (g_parked.size() >= kParkedMax) {
-    free_dsc(g_parked.front().dsc);
+    tile_video::freeImage(g_parked.front().dsc);
     g_parked.erase(g_parked.begin());
   }
   Parked parked;
   parked.entity = tile.entity;
-  parked.width = tile.width;
-  parked.height = tile.height;
+  parked.width = tile.picture_w;
+  parked.height = tile.picture_h;
   parked.fit = tile.fit;
   memcpy(parked.key, tile.key, sizeof(parked.key));
   parked.dsc = tile.dsc;
@@ -109,6 +112,7 @@ void delete_cb(lv_event_t* event) {
   if (!tile) return;
   g_tiles.erase(std::remove(g_tiles.begin(), g_tiles.end(), tile), g_tiles.end());
   park(*tile);
+  delete tile->video;
   delete tile;
   g_topics_due = true;
 }
@@ -153,8 +157,28 @@ void place(lv_obj_t* card, lv_obj_t* obj, int x, int y) {
                y - lv_obj_get_style_space_top(card, LV_PART_MAIN));
 }
 
-// Circle and title pill over the picture, chosen by the title's width; again
-// when another entry brings another title.
+// The pill behind the circle (camera_picture_layout::head): the tile's card
+// color at the tile's transparency, with the circle's corner shape; with
+// "Fill" the fill, following every later tint (mark_card_color,
+// tile_icon_source::refresh_discs). Not a surface: those take the controls'
+// color, the circle's.
+lv_obj_t* make_pill(lv_obj_t* card, uint8_t transparency) {
+  lv_obj_t* obj = lv_obj_create(card);
+  if (!obj) return nullptr;
+  lv_obj_remove_style_all(obj);
+  lv_obj_remove_flag(obj, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+  lv_obj_add_flag(obj, LV_OBJ_FLAG_EVENT_BUBBLE);
+  ui_surface_style::apply_radius(obj, tile_icon_disc::radius_baseline(), 0);
+  tile_icon_disc::shrink_corner_disc(obj);
+  tile_icon_disc::mark_card_color(obj);
+  lv_obj_set_style_bg_color(obj, lv_color_hex(tile_icon_disc::card_state_color(card, false)), 0);
+  lv_obj_set_style_bg_opa(obj, static_cast<lv_opa_t>((kTransparencyMax - transparency) * 255 / kTransparencyMax), 0);
+  return obj;
+}
+
+// Circle and title pill over the picture (user 2026-12-11, mockup
+// build/design-mockups/camera-head "A"); again when another entry brings
+// another title.
 void build_head(PictureTile& tile) {
   lv_obj_t* card = tile.card;
   if (tile.circle) lv_obj_delete(tile.circle);
@@ -165,9 +189,8 @@ void build_head(PictureTile& tile) {
       FONT_MDI_ICONS ? lv_font_get_glyph_width(FONT_MDI_ICONS, tile_icon_disc::kMdiReferenceGlyph, 0) : 0;
   const int icon_h = FONT_MDI_ICONS ? lv_font_get_line_height(FONT_MDI_ICONS) : 0;
   const int disc = tile_icon_disc::header_diameter(icon_w);
-  const int shrink = tile_icon_disc::corner_shrink();
 
-  // The icon's own circle gives way to the surfaces; it keeps computing the
+  // The icon's own circle gives way to the surface; it keeps computing the
   // circle color and a readable icon.
   if (tile.icon) {
     if (lv_obj_t* own = tile_icon_disc::disc_of(tile.icon)) lv_obj_set_style_opa(own, LV_OPA_TRANSP, 0);
@@ -181,38 +204,37 @@ void build_head(PictureTile& tile) {
     text_w = title_metric(lv_obj_get_style_text_font(tile.title, LV_PART_MAIN), text);
   }
   const camera_picture_layout::Head head = camera_picture_layout::head(
-      tile.width, inset, disc, shrink, tile_layout::scale_480(kTitlePad), GRID_GAP, text_w);
+      tile.width, inset, disc, tile_icon_disc::corner_shrink(), tile_layout::scale_480(kTitlePad), text_w);
 
-  tile.circle = head.shared ? nullptr : make_surface(card, tile.transparency);
-  if (tile.circle) {
-    lv_obj_set_size(tile.circle, disc, disc);
-    place(card, tile.circle, inset, inset);
-    lv_obj_move_to_index(tile.circle, 1);
-  }
-  tile.pill = tile.title || head.shared ? make_surface(card, tile.transparency) : nullptr;
+  // The pill first, the circle over its left end.
+  tile.pill = tile.title ? make_pill(card, tile.transparency) : nullptr;
   if (tile.pill) {
     lv_obj_set_size(tile.pill, head.pill_w, disc);
     place(card, tile.pill, head.pill_x, inset);
-    lv_obj_move_to_index(tile.pill, tile.circle ? 2 : 1);
+    lv_obj_move_to_index(tile.pill, 1);
+  }
+  tile.circle = make_surface(card, tile.transparency);
+  if (tile.circle) {
+    lv_obj_set_size(tile.circle, disc, disc);
+    place(card, tile.circle, inset, inset);
+    lv_obj_move_to_index(tile.circle, tile.pill ? 2 : 1);
   }
   if (tile.title) {
     if (title_state) title_state->single_line = true;
-    // Split: centered across the whole visible pill, so kerning never cuts
-    // the title its metric made room for. Shared: right-aligned where it was.
-    const int text_x = head.shared ? head.text_x : head.pill_x + shrink;
-    const int text_w = head.shared ? head.text_w : head.pill_w - 2 * shrink;
-    lv_obj_set_style_text_align(tile.title, head.shared ? LV_TEXT_ALIGN_RIGHT : LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_width(tile.title, std::max(1, text_w));
+    // Left beside the circle like every tile's title; its metric made room
+    // for it without kerning.
+    lv_obj_set_style_text_align(tile.title, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_set_width(tile.title, std::max(1, head.text_w));
     const int line_h = lv_font_get_line_height(lv_obj_get_style_text_font(tile.title, LV_PART_MAIN));
-    place(card, tile.title, text_x, inset + disc / 2 - line_h / 2);
+    place(card, tile.title, head.text_x, inset + disc / 2 - line_h / 2);
     if (title_state) hometiles_title::render(tile.title, title_state);
   }
-  // The surfaces take the circle's color now; later colors reach them
-  // through the icon color hook.
+  // The circle takes the controls' color now; later colors reach it through
+  // the icon color hook.
   tile_icon_source::refresh_controls(card);
-  Serial.printf("[CameraTile] %s: picture %ux%u, %s head\n", tile.entity.c_str(),
+  Serial.printf("[CameraTile] %s: picture %ux%u, head %s\n", tile.entity.c_str(),
                 static_cast<unsigned>(tile.width), static_cast<unsigned>(tile.height),
-                head.shared ? "shared" : "split");
+                head.cut ? "cut" : "whole");
 }
 
 // The first picture turns the icon look into the head over the picture.
@@ -225,11 +247,15 @@ bool show_head(PictureTile& tile) {
   ui_surface_style::draw_frame_over_children(card);
   lv_obj_remove_flag(tile.image, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
   lv_obj_add_flag(tile.image, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_IGNORE_LAYOUT));
-  lv_obj_set_size(tile.image, tile.width, tile.height);
-  place(card, tile.image, 0, 0);
+  lv_obj_set_size(tile.image, tile.picture_w, tile.picture_h);
+  place(card, tile.image, -tile.left(), -tile.top());
   lv_obj_move_to_index(tile.image, 0);
   build_head(tile);
   return true;
+}
+
+uint16_t card_radius(const PictureTile& tile) {
+  return static_cast<uint16_t>(std::max(0, static_cast<int>(lv_obj_get_style_radius(tile.card, LV_PART_MAIN))));
 }
 
 // Decodes `picture` for `tile` and shows it.
@@ -237,35 +263,27 @@ void show(PictureTile& tile, const bridge_images::Picture& picture) {
   const uint32_t started_ms = millis();
   uint16_t w = 0, h = 0;
   uint16_t* pixels =
-      image_screensaver_decode_picture(picture.jpeg, picture.length, tile.width, tile.height, w, h);
-  if (!pixels || w != tile.width || h != tile.height) {
+      image_screensaver_decode_picture(picture.jpeg, picture.length, tile.picture_w, tile.picture_h, w, h);
+  if (!pixels || w != tile.picture_w || h != tile.picture_h) {
     free(pixels);
     Serial.printf("[CameraTile] %s: picture could not be decoded\n", tile.entity.c_str());
     return;
   }
-  const uint16_t radius = static_cast<uint16_t>(std::max(0, static_cast<int>(lv_obj_get_style_radius(tile.card, LV_PART_MAIN))));
+  const uint16_t radius = card_radius(tile);
   const uint16_t under = camera_picture_layout::rgb565(color_behind(tile.card));
-  camera_picture_layout::round_corners(pixels, w, h, radius, under, wallpaper_cover::rounded_pixel_coverage);
-  lv_image_dsc_t* dsc = static_cast<lv_image_dsc_t*>(malloc(sizeof(lv_image_dsc_t)));
+  camera_picture_layout::round_corners(pixels + static_cast<uint32_t>(tile.top()) * w + tile.left(), tile.width,
+                                       tile.height, radius, under, wallpaper_cover::rounded_pixel_coverage, w);
+  lv_image_dsc_t* dsc = tile_video::makeImage(pixels, w, h);
   if (!dsc) {
     free(pixels);
     return;
   }
-  memset(dsc, 0, sizeof(*dsc));
-  dsc->header.magic = LV_IMAGE_HEADER_MAGIC;
-  dsc->header.cf = LV_COLOR_FORMAT_RGB565;
-  dsc->header.w = w;
-  dsc->header.h = h;
-  dsc->header.stride = static_cast<uint32_t>(w) * 2;
-  dsc->data_size = static_cast<uint32_t>(w) * h * 2;
-  dsc->data = reinterpret_cast<const uint8_t*>(pixels);
   if (!tile.image && !show_head(tile)) {
-    free(pixels);
-    free(dsc);
+    tile_video::freeImage(dsc);
     return;
   }
   lv_image_set_src(tile.image, dsc);
-  free_dsc(tile.dsc);
+  tile_video::freeImage(tile.dsc);
   tile.dsc = dsc;
   tile.under = under;
   tile.radius = radius;
@@ -274,19 +292,35 @@ void show(PictureTile& tile, const bridge_images::Picture& picture) {
                 static_cast<unsigned long>(millis() - started_ms));
 }
 
+// The tile's video begins or ends; what it shows stays.
+void play(PictureTile& tile, bool plays) {
+  if (tile.plays == plays) return;
+  tile.plays = plays;
+  if (plays && !tile.video) tile.video = new tile_video::Player(tile.picture_w, tile.picture_h);
+  if (!plays && tile.video) tile.video->stop(tile.entity.c_str());
+}
+
 // The picture topics the tiles want now: an image entity's while its tile
 // exists, a camera's only while its tile is on screen, the display awake and
-// no camera stream runs (the Bridge loads a camera still at every interval).
+// no camera stream runs (the Bridge loads a camera still at every interval). A
+// video runs on the Home Assistant host all the time, so it also ends under a
+// popup.
 void update_topics() {
   std::vector<String> entities, suffixes;
   if (networkManager.linkConfigured()) {
     const bool awake = !powerManager.isInSleep() && !image_screensaver_covers_ui() && !camera_popup_is_busy();
     char suffix[40];
-    for (const PictureTile* tile : g_tiles) {
+    const bool video = haBridgeConfig.supportsTileVideo();
+    for (PictureTile* tile : g_tiles) {
       const bool camera = is_camera(tile->entity);
-      if (camera && !(awake && on_screen(tile->card))) continue;
-      if (!bridge_images::pictureSuffix(suffix, sizeof(suffix), tile->width, tile->height, tile->fit,
-                                        camera ? tile->every : 0)) {
+      const bool shown = awake && on_screen(tile->card);
+      const bool plays = camera && shown && tile->every == bridge_images::kEveryLive && video;
+      play(*tile, plays && !popup_shell_active());
+      if ((camera && !shown) || (plays && !tile->plays)) continue;
+      // A Bridge without video sends stills as often as it can.
+      const uint8_t every = tile->plays ? bridge_images::kEveryLive : std::max(tile->every, bridge_images::kEveryMin);
+      if (!bridge_images::pictureSuffix(suffix, sizeof(suffix), tile->picture_w, tile->picture_h, tile->fit,
+                                        camera ? every : 0)) {
         continue;
       }
       entities.push_back(tile->entity);
@@ -306,9 +340,10 @@ void follow_corners(PictureTile& tile) {
   if (!tile.dsc || !tile.image) return;
   const uint16_t under = camera_picture_layout::rgb565(color_behind(tile.card));
   if (under == tile.under) return;
-  camera_picture_layout::reround_corners(reinterpret_cast<uint16_t*>(const_cast<uint8_t*>(tile.dsc->data)),
+  uint16_t* pixels = reinterpret_cast<uint16_t*>(const_cast<uint8_t*>(tile.dsc->data));
+  camera_picture_layout::reround_corners(pixels + static_cast<uint32_t>(tile.top()) * tile.picture_w + tile.left(),
                                          tile.width, tile.height, tile.radius, tile.under, under,
-                                         wallpaper_cover::rounded_pixel_coverage);
+                                         wallpaper_cover::rounded_pixel_coverage, tile.picture_w);
   tile.under = under;
   lv_image_cache_drop(tile.dsc);
   lv_obj_invalidate(tile.image);
@@ -318,7 +353,7 @@ void follow_corners(PictureTile& tile) {
 // or for the moment one of the other placement until its own arrives.
 bool adopt_parked(PictureTile& tile) {
   for (auto it = g_parked.begin(); it != g_parked.end(); ++it) {
-    if (!it->entity.equalsIgnoreCase(tile.entity) || it->width != tile.width || it->height != tile.height) {
+    if (!it->entity.equalsIgnoreCase(tile.entity) || it->width != tile.picture_w || it->height != tile.picture_h) {
       continue;
     }
     if (!tile.image && !show_head(tile)) return false;
@@ -332,6 +367,65 @@ bool adopt_parked(PictureTile& tile) {
     return true;
   }
   return false;
+}
+
+// The finger and what follows it come first, on every device: decoding and
+// drawing a picture took the loop's time from the readings of the finger. Under
+// a popup nothing of the video shows.
+bool videos_rest() { return DisplayManager::isTouchHeld() || page_slide::active() || popup_shell_active(); }
+
+// Shows the video's decoded picture and hands the next one to the decoder.
+void service_videos(uint32_t now) {
+  tile_video::Player* player = nullptr;
+  lv_image_dsc_t* fresh = nullptr;
+  tile_video::Window window;
+  if (tile_video::collect(player, fresh, window) && fresh) {
+    const auto found = std::find_if(g_tiles.begin(), g_tiles.end(),
+                                    [player](const PictureTile* tile) { return tile->video == player; });
+    PictureTile* tile = found == g_tiles.end() ? nullptr : *found;
+    if (tile && (tile->image || show_head(*tile))) {
+      lv_image_set_src(tile->image, fresh);
+      player->giveBack(tile->dsc);
+      tile->dsc = fresh;
+      tile->under = window.under;
+      tile->radius = window.radius;
+      // A still that comes later is a new picture.
+      tile->key[0] = '\0';
+    } else {
+      player->giveBack(fresh);
+    }
+  }
+  static bool s_resting = true;
+  bool plays = false;
+  for (PictureTile* tile : g_tiles) {
+    if (!tile->plays) continue;
+    plays = true;
+    tile->video->log(tile->entity.c_str(), now);
+  }
+  if (!plays) {
+    if (!s_resting && tile_video::decoderFree()) {
+      tile_video::rest();
+      s_resting = true;
+    }
+    return;
+  }
+  s_resting = false;
+  if (!tile_video::decoderFree() || videos_rest()) return;
+  PictureTile* next = nullptr;
+  for (PictureTile* tile : g_tiles) {
+    if (tile->plays && tile->video->due(now) &&
+        (!next || static_cast<int32_t>(tile->video->waitingSince() - next->video->waitingSince()) < 0)) {
+      next = tile;
+    }
+  }
+  if (!next) return;
+  window.left = static_cast<uint16_t>(next->left());
+  window.top = static_cast<uint16_t>(next->top());
+  window.width = next->width;
+  window.height = next->height;
+  window.radius = card_radius(*next);
+  window.under = camera_picture_layout::rgb565(color_behind(next->card));
+  next->video->start(now, window);
 }
 
 }  // namespace
@@ -351,6 +445,7 @@ int title_metric(const lv_font_t* font, const char* text) {
 void show_entity(lv_obj_t* card, const String& entity) {
   for (PictureTile* tile : g_tiles) {
     if (tile->card != card) continue;
+    play(*tile, false);
     tile->entity = entity;
     tile->key[0] = '\0';
     tile->due = true;
@@ -374,8 +469,10 @@ void attach(lv_obj_t* card, lv_obj_t* icon, lv_obj_t* title, const Tile& tile, c
   picture_tile->entity = entity;
   picture_tile->width = static_cast<uint16_t>(width);
   picture_tile->height = static_cast<uint16_t>(height);
+  picture_tile->picture_w = live(tile) ? tile_video::pictureSide(width) : picture_tile->width;
+  picture_tile->picture_h = live(tile) ? tile_video::pictureSide(height) : picture_tile->height;
   picture_tile->fit = fit(tile);
-  picture_tile->every = every(tile);
+  picture_tile->every = live(tile) ? bridge_images::kEveryLive : every(tile);
   picture_tile->transparency = transparency(tile);
   lv_obj_add_event_cb(card, delete_cb, LV_EVENT_DELETE, picture_tile);
   g_tiles.push_back(picture_tile);
@@ -383,7 +480,7 @@ void attach(lv_obj_t* card, lv_obj_t* icon, lv_obj_t* title, const Tile& tile, c
   // No icon look in between when the picture is at hand.
   if (!adopt_parked(*picture_tile)) {
     const bridge_images::Picture* picture = bridge_images::find(
-        picture_tile->entity.c_str(), picture_tile->width, picture_tile->height, picture_tile->fit);
+        picture_tile->entity.c_str(), picture_tile->picture_w, picture_tile->picture_h, picture_tile->fit);
     if (picture) show(*picture_tile, *picture);
   }
 }
@@ -395,10 +492,29 @@ void arrived(const char* entity_id) {
   }
 }
 
+void video_arrived(const char* topic, const char* entity_id, uint16_t width, uint16_t height, uint8_t fit,
+                   const uint8_t* jpeg, size_t length) {
+  bool taken = false;
+  for (PictureTile* tile : g_tiles) {
+    if (tile->plays && tile->entity.equalsIgnoreCase(entity_id) && tile->picture_w == width &&
+        tile->picture_h == height && tile->fit == fit) {
+      tile->video->arrive(topic, jpeg, length, videos_rest());
+      taken = true;
+    }
+  }
+  if (!taken) mqttPublishTileVideoShown(topic);
+}
+
 void service() {
+  bridge_images::service();
+  // A page goes with the finger: until it stands nothing of a picture is
+  // decoded, drawn or asked for. Any of it held the loop up for 10 ms and more,
+  // and the page behind the finger jumped (user 2026-12-25: swiping jerks where
+  // such a tile is).
+  if (page_slide::active()) return;
   const uint32_t now = millis();
   while (!g_parked.empty() && now - g_parked.front().since_ms >= kParkedMs) {
-    free_dsc(g_parked.front().dsc);
+    tile_video::freeImage(g_parked.front().dsc);
     g_parked.erase(g_parked.begin());
   }
   vacuum_map::service();
@@ -409,6 +525,7 @@ void service() {
   }
   // Every pass: a design change turns the corners with the next frame.
   for (PictureTile* tile : g_tiles) follow_corners(*tile);
+  service_videos(now);
   // Under an open tile popup nothing of a picture shows: no decode, and no
   // redraw of the popup over it (user 2026-10-14: the Weather popup turned
   // slower with a camera tile on Home). The newest one shows when it closes.
@@ -418,7 +535,7 @@ void service() {
     if (!tile->due) continue;
     tile->due = false;
     const bridge_images::Picture* picture =
-        bridge_images::find(tile->entity.c_str(), tile->width, tile->height, tile->fit);
+        bridge_images::find(tile->entity.c_str(), tile->picture_w, tile->picture_h, tile->fit);
     // A missing picture keeps the last one shown (its JPEG may have made room
     // for others after decoding).
     if (!picture || strcmp(picture->key, tile->key) == 0) continue;

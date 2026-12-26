@@ -3,8 +3,6 @@
 MqttTopicRegistry mqttTopics;
 
 const MqttTopicRegistry::TopicDescriptor MqttTopicRegistry::kDescriptors[] = {
-  {TopicKey::SENSOR_OUT, TopicDomain::Sensor, "outside_c"},
-  {TopicKey::SENSOR_IN, TopicDomain::Sensor, "inside_c"},
   {TopicKey::SENSOR_SOC, TopicDomain::Sensor, "soc_pct"},
   {TopicKey::SCENE_CMND, TopicDomain::Command, "scene"},
   {TopicKey::LIGHT_CMND, TopicDomain::Command, "light"},
@@ -17,7 +15,6 @@ const MqttTopicRegistry::TopicDescriptor MqttTopicRegistry::kDescriptors[] = {
   {TopicKey::STAT_CONN, TopicDomain::State, "connected"},
   {TopicKey::STAT_IP, TopicDomain::State, "ip"},
   {TopicKey::TELE_UP, TopicDomain::Telemetry, "uptime"},
-  {TopicKey::HA_WOHN_TEMP, TopicDomain::HaStatestream, "sensor/og_wohnbereich_sensor_temperatur/state"},
   {TopicKey::DISPLAY_BRIGHTNESS_CMND, TopicDomain::Command, "display_brightness"},
   {TopicKey::DISPLAY_BRIGHTNESS_STAT, TopicDomain::State, "display_brightness"},
   {TopicKey::SCREENSAVER_BRIGHTNESS_CMND, TopicDomain::Command, "screensaver_brightness"},
@@ -40,10 +37,23 @@ const MqttTopicRegistry::TopicDescriptor MqttTopicRegistry::kDescriptors[] = {
   {TopicKey::ASSIST_STAT, TopicDomain::State, "assist"},
   {TopicKey::ASSIST_AUDIO_STAT, TopicDomain::State, "assist_audio"},
   {TopicKey::ASSIST_WAKE_STAT, TopicDomain::State, "assist_wake"},
+  {TopicKey::ASSIST_TIMER_STAT, TopicDomain::State, "assist_timer"},
+  {TopicKey::MESSAGES_CMND, TopicDomain::Command, "messages"},
+  {TopicKey::MESSAGES_STAT, TopicDomain::State, "messages"},
   {TopicKey::DISPLAY_THEME_CMND, TopicDomain::Command, "display_theme"},
   {TopicKey::DISPLAY_THEME_STAT, TopicDomain::State, "display_theme"},
   {TopicKey::DISPLAY_ROTATION_CMND, TopicDomain::Command, "display_rotation"},
   {TopicKey::DISPLAY_ROTATION_STAT, TopicDomain::State, "display_rotation"},
+  {TopicKey::SCREENSAVER_CMND, TopicDomain::Command, "screensaver"},
+  {TopicKey::SCREENSAVER_AFTER_CMND, TopicDomain::Command, "screensaver_after"},
+  {TopicKey::SCREENSAVER_AFTER_STAT, TopicDomain::State, "screensaver_after"},
+  {TopicKey::HOME_AFTER_CMND, TopicDomain::Command, "home_after"},
+  {TopicKey::HOME_AFTER_STAT, TopicDomain::State, "home_after"},
+  {TopicKey::POPUP_AFTER_CMND, TopicDomain::Command, "popup_after"},
+  {TopicKey::POPUP_AFTER_STAT, TopicDomain::State, "popup_after"},
+  {TopicKey::NIGHT_MODE_CMND, TopicDomain::Command, "night_mode"},
+  {TopicKey::NIGHT_MODE_STAT, TopicDomain::State, "night_mode"},
+  {TopicKey::SOUND_STAT, TopicDomain::State, "sound"},
 };
 
 void MqttTopicRegistry::begin(const TopicSettings& settings) {
@@ -99,8 +109,6 @@ String MqttTopicRegistry::buildPath(TopicDomain domain, const char* leaf) const 
       return state_root_ + leaf;
     case TopicDomain::Telemetry:
       return telemetry_root_ + leaf;
-    case TopicDomain::HaStatestream:
-      return ha_prefix_ + "/" + leaf;
   }
   return "";
 }

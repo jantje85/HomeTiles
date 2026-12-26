@@ -25,18 +25,6 @@ namespace GithubUpdate {
 constexpr const char* kRepoUrl =
     "https://github.com/GalusPeres/HomeTiles";
 
-// Release files the panel fetches for itself (the icon file) come from the
-// release of its own FW_VERSION. Beta builds carry a version no release of the
-// main repository has; they use the staging repository, whose releases are
-// made for exactly those builds.
-#if defined(HOMETILES_ISSUE30_SAFE_BETA) || defined(HOMETILES_ISSUE38_BETA) || \
-    defined(HOMETILES_CAMERA_BETA) || defined(HOMETILES_TEST_BETA)
-constexpr const char* kReleaseFilesRepoUrl =
-    "https://github.com/GalusPeres/HomeTiles-staging";
-#else
-constexpr const char* kReleaseFilesRepoUrl = kRepoUrl;
-#endif
-
 struct CheckResult {
   bool ok = false;                // The request completed successfully.
   bool update_available = false;  // latest_tag is newer than FW_VERSION.
@@ -62,7 +50,7 @@ bool install(const char* tag, ProgressFn progress, String& error_out);
 // Receives a downloaded release file in order; false stops the transfer.
 typedef bool (*FileWriteFn)(const uint8_t* data, size_t len, void* ctx);
 
-// Downloads `file_name` of release `tag` from kReleaseFilesRepoUrl with
+// Downloads `file_name` of release `tag` from kRepoUrl with
 // install()'s ranges, retries and pacing, completely into PSRAM, and hands
 // it to `write` only after the last HTTPS connection has ended (the P4 keeps
 // ESP-Hosted reception and flash writes apart). The file must be exactly
@@ -83,6 +71,12 @@ String lastInstallDiag();
 // automatic retry after restart useful; retrying a device mismatch would only
 // create a reboot loop.
 bool lastInstallRetryable();
+
+#if defined(DEVICE_LINUX)
+// HomeTiles on a PC (pc/README.md) is a program, not a firmware image: its new
+// version is on a page of the website, which opens instead of an installation.
+void openDownloadPage();
+#endif
 
 }  // namespace GithubUpdate
 

@@ -1,13 +1,19 @@
 #include "src/types/camera/picture.h"
+#include "src/devices/hidden_ui_frame.h"
 #include "src/types/media/artwork_scale.h"
 #include "src/types/media/artwork_payload.h"
 #include "src/types/media/content_layout.h"
+#include "src/types/media/controls.h"
 #include "src/types/media/update_schedule.h"
 #include "src/types/media/update_service.h"
 #include "src/types/media/media_position.h"
+#include "src/tiles/runtime/tile_graph_days.h"
 #include "src/types/media/renderer.h"
 #include "src/types/media/state_icon.h"
+#include "src/types/media/state_label.h"
+#include "src/types/media/tile_extras.h"
 #include "src/tiles/runtime/tile_renderer.h"
+#include "src/devices/device.h"
 #include "src/core/json_scan.h"
 #include "src/network/bridge/ha_bridge_config.h"
 #include "src/network/bridge/bridge_images.h"
@@ -47,7 +53,6 @@
 #include "src/core/config/config_manager.h"
 #include "src/core/display/dma2d_arbiter.h"
 #include "src/core/i18n/i18n.h"
-#include "src/io/hardware_io.h"
 #include "src/web/server/web_admin.h"
 #include "src/ui/screensaver/screensaver_config.h"
 #include "src/ui/shared/ui_surface_style.h"
@@ -619,23 +624,9 @@ static const lv_font_t* get_sensor_value_font(const Tile& tile) {
   }
 }
 
-static bool apply_decimals(String& value, uint8_t decimals) {
-  const char* language = configManager.getConfig().language;
-  if (decimals == 0xFF) {
-    String localized = i18n::localize_numeric_text(language, value);
-    const bool changed = localized != value;
-    value = localized;
-    return changed;
-  }
-  String normalized = value;
-  normalized.replace(",", ".");
-  char* end = nullptr;
-  float f = strtof(normalized.c_str(), &end);
-  if (!end || end == normalized.c_str()) return false;  // Not a number.
-  if (isnan(f) || isinf(f)) return false;
-  uint8_t d = decimals > 6 ? 6 : decimals;
-  value = i18n::format_number(language, f, d);
-  return true;
+// A text such as "35:15" stays as it is (#165).
+static void apply_decimals(String& value, uint8_t decimals) {
+  value = i18n::format_decimals(configManager.getConfig().language, value, decimals);
 }
 
 static bool parse_sensor_number(const String& value, float& out) {
@@ -863,9 +854,7 @@ static uint32_t hs_to_rgb(float h, float s) {
 // values. Do not merge them into the shared header without checking every
 // caller.
 static bool extract_json_string_field(const String& src, const char* key, String& out) {
-  if (!key || !*key) return false;
-  String pattern = String("\"") + key + "\"";
-  int idx = src.indexOf(pattern);
+  const int idx = hometiles_json::keyOffset(src.c_str(), static_cast<int>(src.length()), key);
   if (idx < 0) return false;
   int colon = src.indexOf(':', idx);
   if (colon < 0) return false;
@@ -879,11 +868,7 @@ static bool extract_json_string_field(const String& src, const char* key, String
 }
 
 static bool extract_json_string_field_cstr(const char* src, const char* key, String& out) {
-  if (!src || !key || !*key) return false;
-  String pattern = String("\"") + key + "\"";
-  const char* idx = strstr(src, pattern.c_str());
-  if (!idx) return false;
-  const char* colon = strchr(idx + pattern.length(), ':');
+  const char* colon = hometiles_json::colonBehindKey(src, key);
   if (!colon) return false;
   const char* q1 = strchr(colon, '"');
   if (!q1) return false;
@@ -907,9 +892,7 @@ static bool extract_json_string_field_cstr(const char* src, const char* key, Str
 }
 
 static bool extract_json_array_field(const String& src, const char* key, String& out) {
-  if (!key || !*key) return false;
-  String pattern = String("\"") + key + "\"";
-  int idx = src.indexOf(pattern);
+  const int idx = hometiles_json::keyOffset(src.c_str(), static_cast<int>(src.length()), key);
   if (idx < 0) return false;
   int start = src.indexOf('[', idx);
   int end = src.indexOf(']', start);
@@ -924,11 +907,7 @@ static bool extract_json_number_field(const String& src, const char* key, float&
 }
 
 static bool extract_json_number_field_cstr(const char* src, const char* key, float& out) {
-  if (!src || !key || !*key) return false;
-  String pattern = String("\"") + key + "\"";
-  const char* idx = strstr(src, pattern.c_str());
-  if (!idx) return false;
-  const char* colon = strchr(idx + pattern.length(), ':');
+  const char* colon = hometiles_json::colonBehindKey(src, key);
   if (!colon) return false;
   const char* start = colon + 1;
   while (*start == ' ' || *start == '\t' || *start == '\r' || *start == '\n') {
@@ -945,11 +924,7 @@ static bool extract_json_number_field_cstr(const char* src, const char* key, flo
 }
 
 static bool extract_json_bool_field_cstr(const char* src, const char* key, bool& out) {
-  if (!src || !key || !*key) return false;
-  String pattern = String("\"") + key + "\"";
-  const char* idx = strstr(src, pattern.c_str());
-  if (!idx) return false;
-  const char* colon = strchr(idx + pattern.length(), ':');
+  const char* colon = hometiles_json::colonBehindKey(src, key);
   if (!colon) return false;
   const char* start = colon + 1;
   while (*start == ' ' || *start == '\t' || *start == '\r' || *start == '\n') {
@@ -985,7 +960,12 @@ static bool extract_json_object_field(const String& src, const char* key, String
 }
 
 static bool extract_json_number_or_string_field(const String& src, const char* key, float& out) {
-  if (extract_json_number_field(src, key, out)) return true;
+  // Most payloads carry only some of the fields: an absent key ends here.
+  const int found = hometiles_json::keyOffset(src.c_str(), static_cast<int>(src.length()), key);
+  if (found < 0) return false;
+  if (hometiles_json::numberAt(src.c_str(), hometiles_json::valueBehindKey(src.c_str(), src.length(), found), &out)) {
+    return true;
+  }
   String text;
   if (!extract_json_string_field(src, key, text)) return false;
   text.trim();
@@ -1401,17 +1381,14 @@ static SwitchState parse_switch_payload(const char* payload) {
 
   auto try_extract_color_temp = [&set_color_temp_kelvin](const String& source) {
     float color_temp_kelvin = 0.0f;
-    if (extract_json_number_field(source, "color_temp_kelvin", color_temp_kelvin) ||
-        extract_json_number_or_string_field(source, "color_temp_kelvin", color_temp_kelvin) ||
-        extract_json_number_field(source, "kelvin", color_temp_kelvin) ||
+    if (extract_json_number_or_string_field(source, "color_temp_kelvin", color_temp_kelvin) ||
         extract_json_number_or_string_field(source, "kelvin", color_temp_kelvin)) {
       set_color_temp_kelvin(color_temp_kelvin);
       return true;
     }
 
     float color_temp_mired = 0.0f;
-    if (extract_json_number_field(source, "color_temp", color_temp_mired) ||
-        extract_json_number_or_string_field(source, "color_temp", color_temp_mired)) {
+    if (extract_json_number_or_string_field(source, "color_temp", color_temp_mired)) {
       if (color_temp_mired > 0.0f) {
         set_color_temp_kelvin(floorf(1000000.0f / color_temp_mired));
         return true;
@@ -1425,19 +1402,15 @@ static SwitchState parse_switch_payload(const char* payload) {
     float min_kelvin = 2000.0f;
     float max_kelvin = 6535.0f;
     bool has_min_kelvin =
-        extract_json_number_field(source, "min_color_temp_kelvin", min_kelvin) ||
         extract_json_number_or_string_field(source, "min_color_temp_kelvin", min_kelvin);
     bool has_max_kelvin =
-        extract_json_number_field(source, "max_color_temp_kelvin", max_kelvin) ||
         extract_json_number_or_string_field(source, "max_color_temp_kelvin", max_kelvin);
 
     float min_mired = 0.0f;
     float max_mired = 0.0f;
     const bool has_min_mired =
-        extract_json_number_field(source, "min_mireds", min_mired) ||
         extract_json_number_or_string_field(source, "min_mireds", min_mired);
     const bool has_max_mired =
-        extract_json_number_field(source, "max_mireds", max_mired) ||
         extract_json_number_or_string_field(source, "max_mireds", max_mired);
     if (!has_min_kelvin && has_max_mired && max_mired > 0.0f) {
       min_kelvin = floorf(1000000.0f / max_mired);
@@ -3167,6 +3140,9 @@ static void update_media_popup_from_widgets(GridType grid_type,
   // it let the next "From cover" retint recolor whatever popup was open, such
   // as Settings after a language save (V2, 2026-10-03).
   if (!media_popup_showing(tile.sensor_entity)) return;
+  // Another tile of the same player keeps out: only the opener's title,
+  // layout and color (media_popup_opened_from).
+  if (!media_popup_opened_from(grid_type, grid_index)) return;
 
   MediaPopupInit init;
   init.entity_id = tile.sensor_entity;
@@ -3491,13 +3467,14 @@ static lv_image_dsc_t* make_media_cover_decoded_jpeg_hw_dsc(const uint8_t* data,
 }
 #endif
 
-static lv_image_dsc_t* make_media_cover_decoded_jpeg_dsc(const uint8_t* data, size_t len) {
-  if (!is_media_cover_jpeg(data, len) || len < 32) return nullptr;
+// The whole cover's pixels and their size, by the CPU.
+static uint16_t* decode_media_cover_jpeg(const uint8_t* data, size_t len, MediaCoverDecodeCtx& ctx) {
+  // Decoded beside the display when it came (bridge_images.h).
+  if (uint16_t* ready = bridge_images::takePixels(data, false, ctx.w, ctx.h)) return ready;
 
   uint8_t* work = static_cast<uint8_t*>(alloc_media_cover_memory(4096));
   if (!work) return nullptr;
 
-  MediaCoverDecodeCtx ctx{};
   ctx.data = data;
   ctx.len = len;
 
@@ -3537,6 +3514,15 @@ static lv_image_dsc_t* make_media_cover_decoded_jpeg_dsc(const uint8_t* data, si
     free(full);
     return nullptr;
   }
+  return full;
+}
+
+static lv_image_dsc_t* make_media_cover_decoded_jpeg_dsc(const uint8_t* data, size_t len) {
+  if (!is_media_cover_jpeg(data, len) || len < 32) return nullptr;
+  MediaCoverDecodeCtx ctx{};
+  uint16_t* full = decode_media_cover_jpeg(data, len, ctx);
+  if (!full) return nullptr;
+  const size_t full_bytes = static_cast<size_t>(ctx.w) * ctx.h * sizeof(uint16_t);
 
   // Keep enough resolution for the 240x240 media popup. The tile itself still
   // renders the same descriptor at its smaller size. Older firmware keeps its
@@ -3823,8 +3809,10 @@ static lv_image_dsc_t* download_media_cover_jpeg(const String& url, bool* deferr
 
   NetworkClient* stream = http.getStreamPtr();
   size_t total = 0;
+  // The end moves with every chunk read. Compared by signed difference, so
+  // the loop also waits when millis() wraps before the end.
   uint32_t deadline = millis() + 2200;
-  while (http.connected() && millis() < deadline) {
+  while (http.connected() && static_cast<int32_t>(millis() - deadline) < 0) {
     if (webAdminRecentlyActive(1000)) {
       if (deferred) *deferred = true;
       free(data);
@@ -4103,6 +4091,20 @@ static void queue_media_cover_request(GridType grid_type,
   ref->requested_url_hash = hash;
 }
 
+// Another cover on a tile that is shown: the S3 RGB panels draw that frame
+// hidden and show it at once (like the popups' color step, tile_icon_source
+// show_popup_color_step). Drawn into the shown frame the tile came up in
+// bands (user 2026-12-09; S3 log b746: 458x254 in 5 flushes). A tile of a
+// page kept in the background is not visible and draws nothing.
+static void draw_cover_frame_hidden(lv_obj_t* cover_image) {
+#if defined(DEVICE_HIDDEN_UI_FRAME)
+  if (!cover_image || !lv_obj_is_visible(cover_image)) return;
+  if (DeviceImpl::displayBeginAtomicFrame("media-cover")) hidden_ui_frame_redraw_all();
+#else
+  (void)cover_image;
+#endif
+}
+
 static void process_media_cover_results() {
   if (!g_media_cover_result_queue) return;
 
@@ -4142,6 +4144,7 @@ static void process_media_cover_results() {
     lv_image_dsc_t* old = ref->dsc;
     lv_image_dsc_t* old_popup = ref->popup_dsc;
     lv_image_dsc_t* tile_dsc = make_media_tile_cover_dsc(result.dsc, lv_obj_get_style_width(widgets.cover_clip, LV_PART_MAIN));
+    draw_cover_frame_hidden(widgets.cover_image);
     lv_image_set_src(widgets.cover_image, tile_dsc ? tile_dsc : result.dsc);
     const bool cover_visibility_changed = set_media_cover_visible(widgets, true);
     if (widgets.icon_label) lv_obj_clear_flag(widgets.icon_label, LV_OBJ_FLAG_HIDDEN);
@@ -4238,6 +4241,7 @@ static void update_media_cover(GridType grid_type,
     if (cloned) {
       lv_image_dsc_t* old = ref->dsc;
       lv_image_dsc_t* old_popup = ref->popup_dsc;
+      draw_cover_frame_hidden(widgets.cover_image);
       lv_image_set_src(widgets.cover_image, cloned);
       const bool cover_visibility_changed = set_media_cover_visible(widgets, true);
       if (widgets.icon_label) lv_obj_clear_flag(widgets.icon_label, LV_OBJ_FLAG_HIDDEN);
@@ -4343,6 +4347,7 @@ static bool show_media_cover_pixels(MediaTileWidgets& widgets, uint32_t hash,
 
   lv_image_dsc_t* old = ref->dsc;
   lv_image_dsc_t* old_popup = ref->popup_dsc;
+  draw_cover_frame_hidden(widgets.cover_image);
   lv_image_set_src(widgets.cover_image, dsc);
   const bool cover_visibility_changed = set_media_cover_visible(widgets, true);
   if (widgets.icon_label) lv_obj_clear_flag(widgets.icon_label, LV_OBJ_FLAG_HIDDEN);
@@ -4610,6 +4615,42 @@ void update_media_tile_state(GridType grid_type, uint8_t grid_index, const char*
     if (widgets.available) lv_obj_remove_state(button, LV_STATE_DISABLED);
     else lv_obj_add_state(button, LV_STATE_DISABLED);
   }
+  // The buttons the player offers in its state, like Home Assistant's media
+  // card and the popup (media_controls::shown; user 2026-12-03: an idle
+  // player showed previous and next). A plain state or an older Bridge
+  // without features keeps all three.
+  float features = 0.0f;
+  const bool has_features = is_json_payload &&
+                            extract_json_number_field_cstr(payload_start, "supported_features", features) &&
+                            isfinite(features) && features >= 0.0f;
+  const media_controls::Shown shown =
+      media_controls::shown(state.c_str(), has_features, has_features ? static_cast<uint32_t>(lroundf(features)) : 0U);
+  const bool shown_flags[] = {shown.previous, shown.play_pause, shown.next};
+  lv_obj_t* const controls[] = {widgets.previous_label, widgets.play_pause_label, widgets.next_label};
+  for (size_t i = 0; i < 3; ++i) {
+    lv_obj_t* button = controls[i] ? lv_obj_get_parent(controls[i]) : nullptr;
+    if (!button || lv_obj_has_flag(button, LV_OBJ_FLAG_HIDDEN) == !shown_flags[i]) continue;
+    if (shown_flags[i]) lv_obj_remove_flag(button, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(button, LV_OBJ_FLAG_HIDDEN);
+  }
+  // The tile's speaker and three dots (#159, tile_extras.h): what the player
+  // offers in this report.
+  if (widgets.volume_button || widgets.more_button) {
+    media_tile_extras::Report extras;
+    extras.state = state.c_str();
+    extras.has_features = has_features;
+    extras.features = has_features ? static_cast<uint32_t>(lroundf(features)) : 0U;
+    extras.has_volume = widgets.has_media_volume;
+    extras.volume = widgets.media_volume_level;
+    extras.muted = widgets.media_is_muted;
+    String repeat;
+    if (is_json_payload) {
+      extras.has_shuffle = extract_json_bool_field_cstr(payload_start, "shuffle", extras.shuffle);
+      extract_json_string_field_cstr(payload_start, "repeat", repeat);
+    }
+    extras.repeat = repeat.c_str();
+    media_tile_extras::apply(widgets, extras);
+  }
   if (widgets.play_pause_label) {
     String icon = getMdiChar(media_icon_for_state(state));
     if (icon.length()) {
@@ -4672,10 +4713,8 @@ void update_media_tile_state(GridType grid_type, uint8_t grid_index, const char*
   }
   if (title_text_changed) restart_visible_media_text_scroll(widgets.media_title_label);
   if (subtitle_text_changed) restart_visible_media_text_scroll(widgets.media_subtitle_label);
-  if (widgets.state_label) {
-    set_label_text_if_changed(widgets.state_label, "");
-    lv_obj_add_flag(widgets.state_label, LV_OBJ_FLAG_HIDDEN);
-  }
+  // The header's state line beside the disc (renderer.cpp, tile_header.h).
+  if (widgets.state_label) set_label_text_if_changed(widgets.state_label, media_state_label::text(state));
 
   String image_key;
   if (should_update_cover && bridge_pictures_enabled() &&
@@ -4801,17 +4840,206 @@ static bool extract_numeric_for_chart(const String& text, float& out) {
   return true;
 }
 
+// A day answer kept per entity, whichever page is shown (tile_graph_days.h),
+// without touching a graph. False for an answer that is not a day: the
+// popup's 6H and 7D answers come through here too and replaced the tile's day
+// until the next refresh.
+static bool keep_tile_graph_day(const char* payload, String& entity_id) {
+  if (!payload || !*payload) return false;
+  String json = payload;
+  if (!extract_json_string_field(json, "entity_id", entity_id)) return false;
+  float hours = 24.0f;
+  if (extract_json_number_field(json, "hours", hours) && lroundf(hours) != 24) return false;
+  tile_graph_days::keep(entity_id.c_str(), payload, millis());
+  return true;
+}
+
+// The day's values on every graph tile of the grid that shows the entity.
+static void fill_tile_graphs(const TileGridConfig& grid, SensorTileWidgets* sensors, const String& entity_id,
+                             const String& json) {
+  for (uint8_t i = 0; i < TILES_PER_GRID; ++i) {
+    const Tile& tile = grid.tiles[i];
+    if (tile.type != TILE_SENSOR) continue;
+    if (!sensor_look::is_graph(tile.sensor_display_mode)) continue;
+    if (!tile.sensor_entity.equalsIgnoreCase(entity_id)) continue;
+
+    SensorTileWidgets& w = sensors[i];
+    if (!w.chart || !w.series) continue;
+
+    // Extract values array
+    String values_str;
+    int start = json.indexOf("\"values\"");
+    if (start < 0) continue;
+    int arr_start = json.indexOf('[', start);
+    int arr_end = json.indexOf(']', arr_start);
+    if (arr_start < 0 || arr_end < arr_start) continue;
+    values_str = json.substring(arr_start + 1, arr_end);
+
+    // Count and parse values
+    std::vector<float> values;
+    values.reserve(100);
+    const char* ptr = values_str.c_str();
+    while (*ptr) {
+      while (*ptr && (*ptr == ' ' || *ptr == ',')) ++ptr;
+      if (!*ptr) break;
+
+      // Handle "null" or "unavailable"
+      if (strncmp(ptr, "null", 4) == 0) {
+        values.push_back(NAN);
+        ptr += 4;
+        continue;
+      }
+      if (*ptr == '"') {
+        // Skip string values like "unavailable"
+        ++ptr;
+        while (*ptr && *ptr != '"') ++ptr;
+        if (*ptr == '"') ++ptr;
+        values.push_back(NAN);
+        continue;
+      }
+
+      char* end = nullptr;
+      float val = hometiles_json::listNumber(ptr, &end);
+      if (end == ptr) {
+        ++ptr;
+        continue;
+      }
+      ptr = end;
+      if (isfinite(val)) {
+        values.push_back(val);
+      } else {
+        values.push_back(NAN);
+      }
+    }
+
+    // Today only (sensor_look::kGraphToday, graph_today.h): the buckets from
+    // local midnight on an axis of the whole day. The history ends at now when
+    // it does not say where it starts. Without the clock the tile shows its
+    // 24 h.
+    graph_today::Window day;
+    bool day_axis = false;
+    float period_minutes = 0.0f;
+    const int32_t period_s =
+        extract_json_number_field(json, "period_minutes", period_minutes) && period_minutes > 0.0f
+            ? static_cast<int32_t>(lroundf(period_minutes * 60.0f))
+            : static_cast<int32_t>(values.empty() ? 0 : 86400 / values.size());
+    if (sensor_look::graph_today(tile.sensor_display_mode) && !values.empty()) {
+      int64_t now = 0, day_start = 0, day_end = 0;
+      if (tile_graph_local_day(now, day_start, day_end)) {
+        int64_t range_start = 0;
+        if (!graph_today::int_field(json.c_str(), static_cast<int>(json.length()), "range_start", range_start) ||
+            range_start <= 0) {
+          range_start = now - static_cast<int64_t>(values.size()) * period_s;
+        }
+        day_axis = graph_today::window(values.size(), range_start, period_s, day_start, day_end, day);
+        if (day_axis) graph_today::drop_before(values, day);
+      }
+    }
+
+    if (values.empty()) {
+      lv_chart_set_point_count(w.chart, 1);
+      lv_chart_set_value_by_id(w.chart, w.series, 0, LV_CHART_POINT_NONE);
+      lv_chart_refresh(w.chart);
+      Serial.printf("[TileGraph] History cleared for %s (0 points)\n", entity_id.c_str());
+      continue;
+    }
+
+    // Missing buckets: joined as HA does, or left empty where the sensor had
+    // no value (graph_gaps.h, the tile's mode).
+    graph_gaps::fill(values, period_s, sensor_look::leaves_gaps(tile.sensor_display_mode));
+
+    // Today's buckets in their slots of the whole day, after the gap fill: the
+    // rest of the day stays empty instead of carrying now's value.
+    if (day_axis) graph_today::lay_out(values, day);
+
+    // One point per four pixels of the graph's width (the mean of each run,
+    // about the mockup's 96 points on a two-cell tile): the area below the
+    // line draws one rect and one triangle per segment (area_graph.h), and
+    // the line stays a calm line instead of LVGL's crowded mode of upright
+    // strokes. The popup keeps every point.
+    const int32_t graph_w = lv_obj_get_content_width(w.chart);
+    const size_t target = graph_w > 8 ? static_cast<size_t>(graph_w / 4) : 96;
+    if (values.size() > target && target >= 2) {
+      std::vector<float> reduced(target);
+      for (size_t j = 0; j < target; ++j) {
+        const size_t from = j * values.size() / target;
+        const size_t to = std::max(from + 1, (j + 1) * values.size() / target);
+        float sum = 0.0f;
+        size_t valid = 0;
+        for (size_t k = from; k < to; ++k) {
+          if (!isfinite(values[k])) continue;
+          sum += values[k];
+          ++valid;
+        }
+        reduced[j] = valid ? sum / valid : NAN;
+      }
+      values.swap(reduced);
+    }
+
+    // Calculate min/max for range
+    float min_v = 0.0f, max_v = 0.0f;
+    bool has_range = false;
+    for (float v : values) {
+      if (!isfinite(v)) continue;
+      if (!has_range) {
+        min_v = max_v = v;
+        has_range = true;
+      } else {
+        if (v < min_v) min_v = v;
+        if (v > max_v) max_v = v;
+      }
+    }
+
+    // Determine scale factor
+    int scale = 1;
+    if (has_range) {
+      float span = max_v - min_v;
+      if (span <= 10.0f) {
+        scale = 100;
+      } else if (span <= 100.0f) {
+        scale = 10;
+      }
+      float max_abs = fmaxf(fabsf(min_v), fabsf(max_v));
+      while (scale > 1 && (max_abs * scale) > 30000.0f) {
+        scale /= 10;
+      }
+    }
+
+    // Update chart
+    lv_chart_set_point_count(w.chart, static_cast<uint16_t>(values.size()));
+    for (size_t j = 0; j < values.size(); ++j) {
+      float v = values[j];
+      if (!isfinite(v)) {
+        lv_chart_set_value_by_id(w.chart, w.series, static_cast<uint16_t>(j), LV_CHART_POINT_NONE);
+      } else {
+        lv_chart_set_value_by_id(w.chart, w.series, static_cast<uint16_t>(j),
+                                 static_cast<lv_coord_t>(lroundf(v * scale)));
+      }
+    }
+
+    // Set range
+    if (has_range) {
+      if (min_v == max_v) {
+        min_v -= 1.0f;
+        max_v += 1.0f;
+      }
+      lv_chart_set_range(w.chart, LV_CHART_AXIS_PRIMARY_Y,
+                         static_cast<lv_coord_t>(floorf(min_v * scale)),
+                         static_cast<lv_coord_t>(ceilf(max_v * scale)));
+    }
+
+    lv_chart_refresh(w.chart);
+    Serial.printf("[TileGraph] History applied for %s (%zu points)\n", entity_id.c_str(), values.size());
+  }
+}
+
 static void apply_tile_graph_history(const char* target_entity, const char* payload) {
   if (!payload || !*payload) return;
 
   // Parse JSON to get entity_id and values
   String json = payload;
   String entity_id;
-  if (!extract_json_string_field(json, "entity_id", entity_id)) return;
-  // A tile shows the day: the popup's 6H and 7D answers come through here
-  // too and replaced it until the next refresh.
-  float hours = 24.0f;
-  if (extract_json_number_field(json, "hours", hours) && lroundf(hours) != 24) return;
+  if (!keep_tile_graph_day(payload, entity_id)) return;
 
   // Matching graph tiles on the shown page (TAB0, the active grid) and on
   // an open screensaver (user 2026-10-31).
@@ -4823,185 +5051,7 @@ static void apply_tile_graph_history(const char* target_entity, const char* payl
                                  {image_screensaver_tile_grid(), g_screensaver_sensors}};
   for (const GraphTarget& target : targets) {
     if (!target.grid || !target.sensors) continue;
-    const TileGridConfig& grid = *target.grid;
-    SensorTileWidgets* sensors = target.sensors;
-
-    for (uint8_t i = 0; i < TILES_PER_GRID; ++i) {
-      const Tile& tile = grid.tiles[i];
-      if (tile.type != TILE_SENSOR) continue;
-      if (!sensor_look::is_graph(tile.sensor_display_mode)) continue;
-      if (!tile.sensor_entity.equalsIgnoreCase(entity_id)) continue;
-
-      SensorTileWidgets& w = sensors[i];
-      if (!w.chart || !w.series) continue;
-
-      // Extract values array
-      String values_str;
-      int start = json.indexOf("\"values\"");
-      if (start < 0) continue;
-      int arr_start = json.indexOf('[', start);
-      int arr_end = json.indexOf(']', arr_start);
-      if (arr_start < 0 || arr_end < arr_start) continue;
-      values_str = json.substring(arr_start + 1, arr_end);
-
-      // Count and parse values
-      std::vector<float> values;
-      values.reserve(100);
-      const char* ptr = values_str.c_str();
-      while (*ptr) {
-        while (*ptr && (*ptr == ' ' || *ptr == ',')) ++ptr;
-        if (!*ptr) break;
-
-        // Handle "null" or "unavailable"
-        if (strncmp(ptr, "null", 4) == 0) {
-          values.push_back(NAN);
-          ptr += 4;
-          continue;
-        }
-        if (*ptr == '"') {
-          // Skip string values like "unavailable"
-          ++ptr;
-          while (*ptr && *ptr != '"') ++ptr;
-          if (*ptr == '"') ++ptr;
-          values.push_back(NAN);
-          continue;
-        }
-
-        char* end = nullptr;
-        float val = strtof(ptr, &end);
-        if (end == ptr) {
-          ++ptr;
-          continue;
-        }
-        ptr = end;
-        if (isfinite(val)) {
-          values.push_back(val);
-        } else {
-          values.push_back(NAN);
-        }
-      }
-
-      // Today only (sensor_look::kGraphToday, graph_today.h): the buckets
-      // from local midnight on an axis of the whole day. The history ends at
-      // now when it does not say where it starts. Without the clock the tile
-      // shows its 24 h.
-      graph_today::Window day;
-      bool day_axis = false;
-      float period_minutes = 0.0f;
-      const int32_t period_s =
-          extract_json_number_field(json, "period_minutes", period_minutes) && period_minutes > 0.0f
-              ? static_cast<int32_t>(lroundf(period_minutes * 60.0f))
-              : static_cast<int32_t>(values.empty() ? 0 : 86400 / values.size());
-      if (sensor_look::graph_today(tile.sensor_display_mode) && !values.empty()) {
-        int64_t now = 0, day_start = 0, day_end = 0;
-        if (tile_graph_local_day(now, day_start, day_end)) {
-          int64_t range_start = 0;
-          if (!graph_today::int_field(json.c_str(), static_cast<int>(json.length()), "range_start", range_start) ||
-              range_start <= 0) {
-            range_start = now - static_cast<int64_t>(values.size()) * period_s;
-          }
-          day_axis = graph_today::window(values.size(), range_start, period_s, day_start, day_end, day);
-          if (day_axis) graph_today::drop_before(values, day);
-        }
-      }
-
-      if (values.empty()) {
-        lv_chart_set_point_count(w.chart, 1);
-        lv_chart_set_value_by_id(w.chart, w.series, 0, LV_CHART_POINT_NONE);
-        lv_chart_refresh(w.chart);
-        Serial.printf("[TileGraph] History cleared for %s (0 points)\n", entity_id.c_str());
-        continue;
-      }
-
-      // Missing buckets: joined as HA does, or left empty where the sensor
-      // had no value (graph_gaps.h, the tile's mode).
-      graph_gaps::fill(values, period_s, sensor_look::leaves_gaps(tile.sensor_display_mode));
-
-      // Today's buckets in their slots of the whole day, after the gap fill:
-      // the rest of the day stays empty instead of carrying now's value.
-      if (day_axis) graph_today::lay_out(values, day);
-
-      // One point per four pixels of the graph's width (the mean of each run,
-      // about the mockup's 96 points on a two-cell tile): the area below the
-      // line draws one rect and one triangle per segment (area_graph.h), and
-      // the line stays a calm line instead of LVGL's crowded mode of upright
-      // strokes. The popup keeps every point.
-      const int32_t graph_w = lv_obj_get_content_width(w.chart);
-      const size_t target = graph_w > 8 ? static_cast<size_t>(graph_w / 4) : 96;
-      if (values.size() > target && target >= 2) {
-        std::vector<float> reduced(target);
-        for (size_t j = 0; j < target; ++j) {
-          const size_t from = j * values.size() / target;
-          const size_t to = std::max(from + 1, (j + 1) * values.size() / target);
-          float sum = 0.0f;
-          size_t valid = 0;
-          for (size_t k = from; k < to; ++k) {
-            if (!isfinite(values[k])) continue;
-            sum += values[k];
-            ++valid;
-          }
-          reduced[j] = valid ? sum / valid : NAN;
-        }
-        values.swap(reduced);
-      }
-
-      // Calculate min/max for range
-      float min_v = 0.0f, max_v = 0.0f;
-      bool has_range = false;
-      for (float v : values) {
-        if (!isfinite(v)) continue;
-        if (!has_range) {
-          min_v = max_v = v;
-          has_range = true;
-        } else {
-          if (v < min_v) min_v = v;
-          if (v > max_v) max_v = v;
-        }
-      }
-
-      // Determine scale factor
-      int scale = 1;
-      if (has_range) {
-        float span = max_v - min_v;
-        if (span <= 10.0f) {
-          scale = 100;
-        } else if (span <= 100.0f) {
-          scale = 10;
-        }
-        float max_abs = fmaxf(fabsf(min_v), fabsf(max_v));
-        while (scale > 1 && (max_abs * scale) > 30000.0f) {
-          scale /= 10;
-        }
-      }
-
-      // Update chart
-      lv_chart_set_point_count(w.chart, static_cast<uint16_t>(values.size()));
-      for (size_t j = 0; j < values.size(); ++j) {
-        float v = values[j];
-        if (!isfinite(v)) {
-          lv_chart_set_value_by_id(w.chart, w.series, static_cast<uint16_t>(j), LV_CHART_POINT_NONE);
-        } else {
-          lv_chart_set_value_by_id(w.chart, w.series, static_cast<uint16_t>(j),
-                                   static_cast<lv_coord_t>(lroundf(v * scale)));
-        }
-      }
-
-      // Set range
-      if (has_range) {
-        if (min_v == max_v) {
-          min_v -= 1.0f;
-          max_v += 1.0f;
-        }
-        lv_chart_set_range(w.chart, LV_CHART_AXIS_PRIMARY_Y,
-                           static_cast<lv_coord_t>(floorf(min_v * scale)),
-                           static_cast<lv_coord_t>(ceilf(max_v * scale)));
-      }
-
-      lv_chart_refresh(w.chart);
-      const uint32_t applied_ms = millis();
-      w.graph_day_ms = applied_ms ? applied_ms : 1;
-      Serial.printf("[TileGraph] History applied for %s (%zu points)\n", entity_id.c_str(), values.size());
-    }
+    fill_tile_graphs(*target.grid, target.sensors, entity_id, json);
   }
 }
 
@@ -5009,6 +5059,15 @@ void queue_tile_graph_history(const char* entity_id, const char* payload, size_t
   if (!payload || len == 0) return;
   TileGraphHistoryUpdate& slot = g_tile_graph_history[g_tile_graph_next];
   g_tile_graph_next = (g_tile_graph_next + 1) % kTileGraphQueueSlots;
+  if (slot.valid) {
+    // More answers in one loop pass than slots (V2 b845: seven after a
+    // 315 ms Web Admin request; the three oldest, PV graphs of a prepared
+    // page, were dropped and the page came up with empty graphs). The answer
+    // that makes room stays as its entity's day; a shown graph takes it on
+    // the next round.
+    String kept_entity;
+    if (keep_tile_graph_day(slot.payload.c_str(), kept_entity)) tile_graph_request_soon();
+  }
   slot.entity_id = entity_id ? entity_id : "";
   slot.payload = String(payload).substring(0, len);
   slot.valid = true;
@@ -5053,17 +5112,14 @@ static bool tile_graph_has_day(const SensorTileWidgets& widgets) {
 // was not ready yet, and its late answer came while another page was shown,
 // where apply_tile_graph_history finds no tile for it (user log 2026-10-28:
 // graphs empty until pressed).
-// A graph whose day is older than a round (and a retry) counts as missing
-// too: a page shown from the folder cache keeps the graphs it had when it was
-// last shown, and the display's sleep stops the rounds, so its graphs ask at
-// once instead of one a minute in the next round (user 2026-11-28: Climate's
-// graphs stayed at 02:00 until each popup was opened; a round's turns were
-// also lost when a view command passed another page or the display slept).
-// On a page that stays shown no graph gets that old between its turns.
 constexpr uint32_t kTileGraphRefreshMs = 5UL * 60UL * 1000UL + 5UL * 1000UL;
 constexpr uint32_t kTileGraphRetryMs = 15UL * 1000UL;
-constexpr uint32_t kTileGraphStaleMs = kTileGraphRefreshMs + kTileGraphRetryMs;
 constexpr uint32_t kTileGraphCatchUpGapMs = 300UL;
+// Between the days asked for ahead, for graphs of pages that are not shown.
+constexpr uint32_t kTileGraphAheadGapMs = 1000UL;
+// A kept day this old is asked for again ahead, whichever page shows it.
+// Later than a round, so a shown graph's own turn always comes first.
+constexpr uint32_t kTileGraphAheadRefreshMs = kTileGraphRefreshMs + 30UL * 1000UL;
 enum : uint8_t { kTileGraphNotDue = 0, kTileGraphDue = 1, kTileGraphMissing = 2 };
 // The graph slots: the shown page's tiles, then an open screensaver's (user
 // 2026-10-31: Sensor graphs on the screensaver too).
@@ -5076,6 +5132,9 @@ static uint32_t g_tile_graph_retried_ms = 0;
 // between the turns of this round.
 static uint32_t g_tile_graph_sent_ms = 0;
 static uint32_t g_tile_graph_turn_ms = 0;
+// The last day asked for ahead; these have their own gap, so they never push
+// a round's turn back.
+static uint32_t g_tile_graph_ahead_ms = 0;
 static bool g_tile_graph_page_shown = false;
 
 // A slot's tile and widgets; false when it shows no graph (or no
@@ -5092,13 +5151,50 @@ static bool tile_graph_slot(uint16_t slot, const Tile*& tile, SensorTileWidgets*
          tile->sensor_entity.length();
 }
 
-// Without its day, or with a day older than a round (kTileGraphStaleMs).
-static bool tile_graph_day_stale(const SensorTileWidgets& widgets, uint32_t now) {
-  return !tile_graph_has_day(widgets) || widgets.graph_day_ms == 0 ||
-         (uint32_t)(now - widgets.graph_day_ms) >= kTileGraphStaleMs;
+void tile_graph_request_soon() { g_tile_graph_page_shown = true; }
+
+// A graph without its day takes the kept one (tile_graph_days.h): a page
+// shown for the first time or built again has its graphs at once instead of
+// one every 0.3 s. The kept days are asked for again ahead
+// (kTileGraphAheadRefreshMs), so only one that missed two rounds is asked for
+// right away; the graph shows the older day meanwhile.
+// hidden_ms: how long the shown page was hidden. A page graph that still has
+// its day takes a kept one that came in that time, before the page's first
+// frame; 0 leaves graphs with a day alone.
+void tile_graph_show_kept_days(uint32_t hidden_ms) {
+  const uint32_t now = millis();
+  for (uint16_t i = 0; i < kTileGraphSlots; ++i) {
+    const Tile* tile = nullptr;
+    SensorTileWidgets* widgets = nullptr;
+    if (!tile_graph_slot(i, tile, widgets)) continue;
+    const bool empty = !tile_graph_has_day(*widgets);
+    if (!empty && (!hidden_ms || i >= TILES_PER_GRID)) continue;
+    uint32_t age_ms = 0;
+    const char* kept = tile_graph_days::day(tile->sensor_entity.c_str(), now, age_ms);
+    if (!kept) continue;
+    if (!empty && age_ms >= hidden_ms) continue;
+    apply_tile_graph_history(tile->sensor_entity.c_str(), kept);
+    if (age_ms >= 2 * kTileGraphRefreshMs) g_tile_graph_due[i] = kTileGraphMissing;
+  }
 }
 
-void tile_graph_request_soon() { g_tile_graph_page_shown = true; }
+// The graphs of a page that is prepared but not shown: the kept days that
+// came since `hidden_ms` ago, as its showing would take them, about 1.5 ms
+// each before its first frame (V2 log 2026-12-23: 7 ms with five graphs).
+void tile_graph_fill_hidden(const TileGridConfig& grid, SensorTileWidgets* sensors, uint32_t hidden_ms) {
+  const uint32_t now = millis();
+  for (uint8_t i = 0; sensors && i < TILES_PER_GRID; ++i) {
+    const Tile& tile = grid.tiles[i];
+    if (tile.type != TILE_SENSOR || !sensor_look::is_graph(tile.sensor_display_mode) || !sensors[i].chart ||
+        !tile.sensor_entity.length()) {
+      continue;
+    }
+    uint32_t age_ms = 0;
+    const char* kept = tile_graph_days::day(tile.sensor_entity.c_str(), now, age_ms);
+    if (!kept || (age_ms >= hidden_ms && tile_graph_has_day(sensors[i]))) continue;
+    fill_tile_graphs(grid, sensors, tile.sensor_entity, String(kept));
+  }
+}
 
 void tile_graph_service_periodic() {
   if (!networkManager.isMqttConnected()) {
@@ -5109,6 +5205,7 @@ void tile_graph_service_periodic() {
   const bool refresh = !g_tile_graph_online || (uint32_t)(now - g_tile_graph_asked_ms) >= kTileGraphRefreshMs;
   const bool retry = g_tile_graph_page_shown || (uint32_t)(now - g_tile_graph_retried_ms) >= kTileGraphRetryMs;
   if (refresh || retry) {
+    tile_graph_show_kept_days(0);
     // A round far too late (display sleep, a reconnect) catches every graph
     // up like a missing day instead of spreading old graphs over minutes.
     const bool late = refresh && (!g_tile_graph_online ||
@@ -5122,7 +5219,7 @@ void tile_graph_service_periodic() {
         continue;
       }
       ++graphs;
-      if (late || tile_graph_day_stale(*widgets, now)) g_tile_graph_due[i] = kTileGraphMissing;
+      if (late || !tile_graph_has_day(*widgets)) g_tile_graph_due[i] = kTileGraphMissing;
       else if (refresh && g_tile_graph_due[i] == kTileGraphNotDue) g_tile_graph_due[i] = kTileGraphDue;
     }
     if (refresh) {
@@ -5143,7 +5240,21 @@ void tile_graph_service_periodic() {
     }
     if (pick < 0 && g_tile_graph_due[i] == kTileGraphDue) pick = i;
   }
-  if (pick < 0) return;
+  const bool turn_waits = pick >= 0 && g_tile_graph_due[pick] == kTileGraphDue && g_tile_graph_sent_ms != 0 &&
+                          (uint32_t)(now - g_tile_graph_sent_ms) < g_tile_graph_turn_ms;
+  if (pick < 0 || turn_waits) {
+    // Nothing to ask for the shown page right now (also between a round's
+    // turns): the day of a graph on a page that is built but not shown, so
+    // it is there when the page comes, and a kept day that got old, so the
+    // page comes with current graphs.
+    if (g_tile_graph_sent_ms != 0 && (uint32_t)(now - g_tile_graph_sent_ms) < kTileGraphAheadGapMs) return;
+    if (g_tile_graph_ahead_ms != 0 && (uint32_t)(now - g_tile_graph_ahead_ms) < kTileGraphAheadGapMs) return;
+    if (const char* entity = tile_graph_days::ask_next(now, kTileGraphAheadRefreshMs)) {
+      g_tile_graph_ahead_ms = now ? now : 1;
+      request_tile_graph_history(entity);
+    }
+    return;
+  }
   const Tile* tile = nullptr;
   SensorTileWidgets* widgets = nullptr;
   if (!tile_graph_slot(static_cast<uint16_t>(pick), tile, widgets)) {
@@ -5160,7 +5271,6 @@ void tile_graph_service_periodic() {
 void request_tile_graph_history(const char* entity_id) {
   if (!entity_id || !*entity_id) return;
   if (String(entity_id).startsWith("__")) return;  // Skip preload entities
-  if (hardwareIo.isLocalEntityId(entity_id)) return;
   mqttPublishHistoryRequest(entity_id);
   Serial.printf("[TileGraph] History requested for %s\n", entity_id);
 }
@@ -5205,8 +5315,8 @@ static void mark_occupied(bool occupied[GRID_SPACE_ROWS][GRID_SPACE_COLS], float
   }
 }
 
-void render_tile_grid(lv_obj_t* parent, const TileGridConfig& config, GridType grid_type,
-                      scene_publish_cb_t scene_cb, lv_obj_t** out_tile_objs) {
+void render_tile_grid_begin(lv_obj_t* parent, const TileGridConfig& config, GridType grid_type,
+                            lv_obj_t** out_tile_objs) {
   // Memory monitoring before reset.
   uint32_t heap_before = ESP.getFreeHeap();
   uint32_t psram_before = ESP.getFreePsram();
@@ -5232,15 +5342,6 @@ void render_tile_grid(lv_obj_t* parent, const TileGridConfig& config, GridType g
   }
 
   bool occupied[GRID_SPACE_ROWS][GRID_SPACE_COLS] = {};
-  struct TileLayout {
-    float col = 0;
-    float row = 0;
-    float span_w = 1;
-    float span_h = 1;
-    bool valid = false;
-  };
-  TileLayout layouts[TILES_PER_GRID]{};
-
   for (int i = 0; i < TILES_PER_GRID; ++i) {
     const Tile& tile = config.tiles[i];
     if (tile.type == TILE_EMPTY) continue;
@@ -5249,7 +5350,6 @@ void render_tile_grid(lv_obj_t* parent, const TileGridConfig& config, GridType g
     float span_w = 1;
     float span_h = 1;
     if (!get_tile_layout(tile, col, row, span_w, span_h)) continue;
-    layouts[i] = {col, row, span_w, span_h, true};
     mark_occupied(occupied, col, row, span_w, span_h);
   }
 
@@ -5262,40 +5362,23 @@ void render_tile_grid(lv_obj_t* parent, const TileGridConfig& config, GridType g
     }
     yield();
   }
+}
 
-  size_t render_count = 0;
-  for (int i = 0; i < TILES_PER_GRID; ++i) {
-    if (!layouts[i].valid) continue;
-    Serial.printf("[TileRenderer] Creating tile %d/%d...\n", i + 1, TILES_PER_GRID);
-
-    Tile layout_tile = config.tiles[i];
-    layout_tile.col = layouts[i].col;
-    layout_tile.row = layouts[i].row;
-    layout_tile.span_w = layouts[i].span_w;
-    layout_tile.span_h = layouts[i].span_h;
-    lv_obj_t* tile_obj = render_tile(parent, layouts[i].col, layouts[i].row, layout_tile, i, grid_type, scene_cb);
-    if (out_tile_objs) {
-      out_tile_objs[i] = tile_obj;
-    }
-
-    if ((++render_count % GRID_COLS) == 0) {
-      yield();
-      delay(1);
-      yield();
-    }
-
-    Serial.printf("[TileRenderer] Tile %d/%d complete\n", i + 1, TILES_PER_GRID);
-  }
-  // Memory monitoring after reset.
-  uint32_t heap_after = ESP.getFreeHeap();
-  uint32_t psram_after = ESP.getFreePsram();
-  int32_t heap_used = heap_before - heap_after;
-  int32_t psram_used = psram_before - psram_after;
-
-  Serial.printf("[TileRenderer] All tiles loaded | Heap: %u KB (-%d KB) | PSRAM: %u KB (-%d KB)\n",
-                heap_after / 1024, heap_used / 1024,
-                psram_after / 1024, psram_used / 1024);
-  Serial.printf("[TileRenderer] Minimum free heap since boot: %u KB\n", ESP.getMinFreeHeap() / 1024);
+bool render_grid_tile(lv_obj_t* parent, const TileGridConfig& config, uint8_t index, GridType grid_type,
+                      scene_publish_cb_t scene_cb, lv_obj_t** out_tile_objs) {
+  if (!parent || index >= TILES_PER_GRID || config.tiles[index].type == TILE_EMPTY) return false;
+  Tile layout_tile = config.tiles[index];
+  float col = 0, row = 0, span_w = 1, span_h = 1;
+  if (!get_tile_layout(layout_tile, col, row, span_w, span_h)) return false;
+  Serial.printf("[TileRenderer] Creating tile %d/%d...\n", index + 1, TILES_PER_GRID);
+  layout_tile.col = col;
+  layout_tile.row = row;
+  layout_tile.span_w = span_w;
+  layout_tile.span_h = span_h;
+  lv_obj_t* tile_obj = render_tile(parent, col, row, layout_tile, index, grid_type, scene_cb);
+  if (out_tile_objs) out_tile_objs[index] = tile_obj;
+  Serial.printf("[TileRenderer] Tile %d/%d complete\n", index + 1, TILES_PER_GRID);
+  return true;
 }
 
 // A tile in its own color (not Global, not "From icon").

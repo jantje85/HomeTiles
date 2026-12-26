@@ -53,7 +53,7 @@ for (const [table, words] of Object.entries({kStringsEn: ['"Horizontal"', '"Vert
   const body = i18n.slice(start, i18n.indexOf('};', start));
   // Near the table's end (the page texts, b413, and the Sensor forecast
   // hints, 2026-11-26, came after them).
-  const tail = body.slice(-2400);
+  const tail = body.slice(-4600);
   for (const word of words) assert.ok(tail.includes(word), `${table} ${word}`);
 }
 

@@ -15,21 +15,34 @@ const layout = read('src/ui/popups/popup_layout.h');
 const styles = read('src/web/server/render/web_admin_styles.cpp');
 const css = read('src/web/assets/admin.css');
 
-// The title font per profile and the time's, one size up.
-const branch = (source, name) => {
-  const body = source.slice(source.indexOf(name));
-  // The head's time draws fixed-width digits (tabular_digits) of that font.
-  const small = /DEVICE_LAYOUT_1024X600\)[^\n]*\n\s*return (?:tabular_digits::font\()?&ui_font_(\d+)\)?;/.exec(body)[1];
-  const large = /#else\s*\n\s*return (?:tabular_digits::font\()?&ui_font_(\d+)\)?;/.exec(body)[1];
-  return {small: Number(small), large: Number(large)};
+// The name's font and the time's a size larger, both a size of popup_layout.h
+// and so in the scale of the layout. 1024x600 had 20 for both, smaller than
+// its scale (user 2026-12-18); 480x480 has 20 for both by its two thirds.
+const place = read('src/ui/shared/place_head.h');
+const sizes = name => {
+  const body = new RegExp(`inline const lv_font_t\\* ${name}\\(\\) \\{\\s*#if defined\\(DEVICE_LAYOUT_1024X600\\)([\\s\\S]*?)#endif`).exec(layout)[1];
+  return [...body.matchAll(/&ui_font_(\d+);/g)].map(m => Number(m[1]));  // 1024x600, 480x480, the others
 };
-const title = branch(layout, 'headerTitleFont()');
-const time = branch(bar, 'const lv_font_t* time_font()');
-assert.deepEqual(title, {small: 16, large: 24});
-assert.deepEqual(time, {small: 20, large: 32}, 'the time a size larger than the title');
-assert.match(styles, /emit_scaled\("head-font", 16\);\s*emit_scaled\("head-time-font", 20\);/);
-assert.match(styles, /emit_scaled\("head-font", 24\);\s*emit_scaled\("head-time-font", 32\);/);
+assert.match(place, /inline const lv_font_t\* name_font\(\) \{ return popup_layout::headerValueFont\(\); \}/);
+assert.match(layout, /inline const lv_font_t\* headerValueFont\(\) \{ return font28\(\); \}/);
+assert.match(place, /inline const lv_font_t\* back_font\(\) \{ return popup_layout::headerCompactTitleFont\(\); \}/);
+assert.match(layout, /inline const lv_font_t\* headerCompactTitleFont\(\) \{ return font20\(\); \}/);
+// Fixed-width digits (tabular_digits) of that font.
+assert.match(bar, /const lv_font_t\* time_font\(\) \{ return tabular_digits::font\(popup_layout::font32\(\)\); \}/);
+assert.deepEqual([sizes('font28'), sizes('font32')], [[24, 20, 28], [28, 20, 32]], 'the time never smaller than the name');
+// The preview names the same sizes per profile.
+const emitted = name => [...styles.matchAll(new RegExp(`emit_scaled\\("${name}", (\\d+)\\);`, 'g'))].map(m => Number(m[1]));
+assert.match(styles, /#if defined\(DEVICE_LAYOUT_1024X600\)\s*emit_scaled\("head-font", \d+\);[\s\S]*?#elif defined\(DEVICE_LAYOUT_480X480\)\s*emit_scaled\("head-font", \d+\);/);
+assert.deepEqual([emitted('head-font'), emitted('head-time-font'), emitted('head-back-font')],
+                 [sizes('font28'), sizes('font32'), sizes('font20')]);
 assert.match(styles, /emit_scaled\("head-time-line", head\.time_line\);/);
+// A name too long for its font steps down through every size, on the head
+// bar and in Settings.
+const settings = read('src/ui/tabs/settings/settings_screen.cpp');
+for (const [file, source] of [['home_bar.cpp', bar], ['settings_screen.cpp', settings]]) {
+  assert.match(source, /const lv_font_t\* const fonts\[\] = \{place_head::name_font\(\), popup_layout::font24\(\),\s*settings_style::small_font\(\),/, file);
+}
+assert.deepEqual(sizes('font24'), [20, 16, 24]);
 
 // Its width and line from the time font; without the gear the digits' gap
 // to the right edge equals the one to the top, the title wider by as much.
@@ -39,13 +52,16 @@ assert.match(bar, /const int top_gap = g\.center_y - g\.time_line \/ 2 \+ ink_to
 assert.match(bar, /g\.time_x_alone = grid_layout::screen_w\(\) - top_gap \+ right_bearing - g\.time_w;/);
 assert.match(styles, /emit_scaled\("head-time-x-alone", head\.time_x_alone\);/);
 assert.match(bar, /g\.title_w_alone = g\.title_w \+ g\.time_x_alone - g\.time_x;/);
-// Home and its pages (user 2026-10-12) are one level: both have the gear.
-assert.match(bar, /const bool home_level = home \|\| page > 0;/);
-assert.match(bar, /const bool gear_hidden = home_level && !configManager\.getConfig\(\)\.head_gear;/);
-assert.match(bar, /lv_obj_set_pos\(time_label, gear_hidden \? g\.time_x_alone : g\.time_x,/);
-// The title ends before the time, or before the page dots.
-assert.match(bar, /int title_end = g\.title_x \+ \(gear_hidden \? g\.title_w_alone : g\.title_w\);/);
-assert.match(bar, /if \(row_x - g\.disc \/ 5 < title_end\) title_end = row_x - g\.disc \/ 5;/);
+// No level has a button: the time at the screen's right everywhere (the
+// gear is in the status card, user 2026-12-07; a folder has no X, user
+// 2026-12-08).
+assert.match(bar, /int time_x\(\) \{ return geometry\(\)\.time_x_alone; \}/);
+assert.match(bar, /const int time_left = time_x\(\);\s*if \(config\.head_clock\) create_time\(bar, time_left, g\.center_y\);/);
+// The title ends before the time, or before the narrowest pile of what goes
+// on (head_stack.h; the page dots sit under it since 2026-12-07).
+assert.match(bar, /int title_end = g\.title_x \+ g\.title_w_alone;/);
+assert.match(bar, /if \(pile_min && pile_right - pile_min - g\.disc \/ 5 < title_end\) title_end = pile_right - pile_min - g\.disc \/ 5;/);
+assert.doesNotMatch(bar, /row_x/);
 
 // The preview: the same font and place (the gear's is-off follows the
 // Settings tile option live).
