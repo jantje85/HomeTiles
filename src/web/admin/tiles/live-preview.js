@@ -35,7 +35,12 @@
     // color record from the editor (admin-look.js setSensorLookData).
     const sensorLookLayout = () => {
       const layout = {span_w: tileSpan('span_w'), span_h: tileSpan('span_h')};
-      if (document.getElementById(prefix + '_tile_type')?.value !== '1') return layout;
+      const layoutType = document.getElementById(prefix + '_tile_type')?.value;
+      // The graph's or the bars' source (graph-preview.js).
+      if (layoutType === '1' || layoutType === '14') {
+        layout.sensor_entity = document.getElementById(prefix + (layoutType === '14' ? '_energy_entity' : '_sensor_entity'))?.value || '';
+      }
+      if (layoutType !== '1') return layout;
       const number = id => {
         const raw = document.getElementById(prefix + id)?.value;
         return raw === undefined || String(raw).trim() === '' ? undefined : Number(raw);
@@ -437,6 +442,15 @@
       }, sensorMetaCache);
     } else {
       tileElem.classList.remove('power-flow-tile', 'power-flow-no-card');
+    }
+    tileElem.classList.remove('energy-summary-no-card');
+    if (previewKind === 'energy_summary' && typeof applyEnergySummaryPreview === 'function') {
+      applyEnergySummaryPreview(tileElem, {
+        sensor_entity: document.getElementById(prefix + '_energy_summary_entity')?.value || '',
+        sensor_display_mode: document.getElementById(prefix + '_energy_summary_show_card')?.checked === false ? 1 : 0,
+        span_w: tileSpan('span_w'),
+        span_h: tileSpan('span_h')
+      }, sensorMetaCache);
     }
     if (typeof applyTileRulesTint === 'function' && typeof collectIconColorRecord === 'function' &&
         typeof iconColorOwnEntity === 'function') {

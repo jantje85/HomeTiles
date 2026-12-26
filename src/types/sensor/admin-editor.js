@@ -25,7 +25,7 @@
         const decimals = decimalsInput ? decimalsInput.value : '';
         const value = formatSensorValue(values[entity] ?? '--', decimals);
         const unit = resolveUnitValue(unitInput ? unitInput.value : '', entity, (meta && meta.units) || {});
-        valueElem.innerHTML = escapeHtml(value) +
+        valueElem.innerHTML = sensorValueHtml(value) +
           (unit ? '<span class="tile-unit">' + escapeHtml(unit) + '</span>' : '');
         applySensorValueFontClass(valueElem, valueFontSelect ? valueFontSelect.value : '0');
       }

@@ -29,6 +29,13 @@ function maybeFillTitleFromSensor(tab) {
       'em;vertical-align:' + (0.727 * (1 - ratio) / ratio).toFixed(4) + 'em';
   }
 
+  // A value's markup: a text with line breaks stands on its lines like on the
+  // panel (admin.css .tile-value-lines); one line stays plain text.
+  function sensorValueHtml(value) {
+    const html = escapeHtml(value);
+    return String(value).includes('\n') ? '<span class="tile-value-lines">' + html + '</span>' : html;
+  }
+
   function formatSensorValue(value, decimals) {
     if (value === undefined || value === null) return '--';
     let text = String(value).trim();

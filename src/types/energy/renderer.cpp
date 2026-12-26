@@ -289,6 +289,8 @@ bool is_disabled_token(const String& value) {
 
 bool energy_tiles_alive() { return g_energy_tiles > 0; }
 
+int energy_bars_room() { return static_cast<int>(std::max<int32_t>(0, bars_corner_margin() - climate_layout::kOuterInset)); }
+
 void energy_tile_bars_update(const EnergyEntryData& entry) {
   if (entry.period != "day" || !entry.id.length()) return;
   for (const LiveBars& live : g_live_bars) {

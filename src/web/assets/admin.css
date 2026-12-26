@@ -1907,6 +1907,11 @@
       text-align:center;
       line-height:1;
     }
+    /* A text with line breaks (sensorValueHtml): the font's line height and
+       the panel's 8 px between lines (types/sensor/renderer.cpp). */
+    .tile:not(.sensor-compact):not(.sensor-graph) > .tile-value > .tile-value-lines {
+      white-space:pre-line; line-height:calc(1.32em + 8px * var(--radius-preview-scale, 0.5));
+    }
     .tile-value.sensor-value-size-default { font-size:var(--fs28, 14px); }
     .tile-value.sensor-value-size-40 { font-size:var(--fs40, 20px); }
     .tile-value.sensor-value-size-32 { font-size:var(--fs32, 16px); }
@@ -2152,6 +2157,11 @@
     .tile.sensor.sensor-look-inside { display:block; }
     .tile.sensor.sensor-look-inside > .tile-icon { margin:0; }
     .tile.sensor > .sensor-look-svg {
+      position:absolute; left:-3px; top:-3px; width:calc(100% + 6px); height:calc(100% + 6px);
+      pointer-events:none; overflow:visible;
+    }
+    /* The Sensor graphs and the Energy bars (graph-preview.js), like the looks. */
+    .tile > .tile-graph-svg {
       position:absolute; left:-3px; top:-3px; width:calc(100% + 6px); height:calc(100% + 6px);
       pointer-events:none; overflow:visible;
     }
@@ -4106,6 +4116,8 @@ select.setup-from:hover { background-color:#333333; }
 /* Power flow (types/power_flow/admin.js): without a card the nodes sit on
    the screen like a Transparent clock. */
 .tile.power-flow-no-card { background:transparent !important; outline-color:transparent !important; }
+/* The Energy summary without its card (types/energy_summary/admin.js). */
+.tile.energy-summary-no-card { background:transparent !important; outline-color:transparent !important; }
 /* Under the grid's and the battery's sensor the two checkboxes on one line;
    the second sensor's label and picker sit in the rows like the others. */
 .flow-sensor-options { display:flex; flex-wrap:wrap; gap:4px 18px; margin:0 0 4px; }

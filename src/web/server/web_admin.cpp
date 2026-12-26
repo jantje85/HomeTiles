@@ -247,6 +247,8 @@ bool WebAdminServer::start() {
               guarded(withStorageHold([this]() { this->handleSavePages(); })));
     server.on("/api/sensor_values", HTTP_GET,
               guarded([this]() { this->handleGetSensorValues(); }));
+    server.on("/api/tile_graphs", HTTP_GET,
+              guarded([this]() { this->handleGetTileGraphs(); }));
     server.on("/api/entity_options", HTTP_GET,
               guarded([this]() { this->handleGetEntityOptions(); }));
     server.on("/api/mdi_icons", HTTP_GET,

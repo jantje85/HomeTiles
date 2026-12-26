@@ -151,6 +151,18 @@ inline const char* day(const char* entity, uint32_t now, uint32_t& age_ms) {
   return found->payload;
 }
 
+// Every kept day, for the Web Admin preview: visit(entity, payload, age_ms).
+// Reading them does not count as use.
+template <typename Visit>
+inline void each_day(uint32_t now, Visit&& visit) {
+  const Day* days = detail::table();
+  for (size_t i = 0; days && i < kSlots; ++i) {
+    if (days[i].entity[0] && days[i].payload) {
+      visit(days[i].entity, days[i].payload, static_cast<uint32_t>(now - days[i].kept_ms));
+    }
+  }
+}
+
 // A wanted entity that was not asked for lately, marked as asked now: one
 // without its day first, else the one whose kept day is oldest and at least
 // refresh_ms old (0 = a kept day is never asked for again). So the graphs of

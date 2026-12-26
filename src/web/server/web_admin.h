@@ -69,6 +69,7 @@ public:
   void handleSwitchLayout();
   void handleSavePages();
   void handleGetSensorValues();
+  void handleGetTileGraphs();
   void handleGetEntityOptions();
   void handleGetMdiIcons();
   void handleStartEntitySearch();

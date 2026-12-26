@@ -8062,11 +8062,12 @@ async function saveGestureEdge(select) {
     for (const size of [20, 24, 32, 40]) el.classList.toggle('switch-value-' + size, tallSize === size);
     // A Sensor graph tile (display mode 2, 15 scoped to today, 16 and 17 with gaps) has the Switch header beside the
     // disc at the half-height value sizes (types/sensor/renderer.cpp); its
-    // graph needs the Bridge's history, so the box below stays empty like
-    // the panel's before the history arrives. An Energy tile with bars has
+    // graph comes from the days the panel keeps (graph-preview.js), the box
+    // stays empty until then. An Energy tile with bars has
     // the same header and box (types/energy/renderer.cpp).
     const sensorGraph = ((Number(type) === 1 && [2, 15, 16, 17].includes(Number(mode))) || (Number(type) === 14 && (Number(mode) === 2 || Number(mode) === 3))) && !halfHeight;
     el.classList.toggle('sensor-graph', sensorGraph);
+    if (typeof setTileGraphData === 'function') setTileGraphData(el, type, mode, layout, sensorGraph);
     // The looks below the header (types/sensor/sensor_look.h, admin-look.js):
     // the graph's header with the value beside the disc, or the title alone
     // right-aligned with the value inside the arc or ring.
@@ -8088,6 +8089,7 @@ async function saveGestureEdge(select) {
     el.classList.toggle('text-compact', Number(type) === 10 && halfHeight);
     if (Number(type) === 9) fitCompactClockPreview(el);
     if (typeof renderSensorLookPreview === 'function') renderSensorLookPreview(el);
+    if (typeof renderTileGraphPreview === 'function') renderTileGraphPreview(el);
   }
 
   // Every bound is the shown grid (placeCols/placeRows, the server's
@@ -8608,6 +8610,267 @@ async function saveGestureEdge(select) {
       if (layout.span_h !== undefined) tabDrafts[currentTileIndex].span_h = String(layout.span_h);
       persistDrafts();
     }
+  }
+  // The Sensor graphs and the Energy tile's bars in the preview, from the
+  // days the panel keeps (GET /api/tile_graphs), placed by the panel's rules:
+  // types/sensor/graph_today.h, graph_gaps.h, tile_renderer.cpp
+  // fill_tile_graphs, ui/shared/area_graph.h and types/energy/renderer.cpp
+  // energy_bars_draw_cb. Drawn as SVG in panel pixels over the card like the
+  // Sensor looks (admin-look.js), the area and the bars in --control-fill, the
+  // line and the bars' edges in --icon-shown. The test compares it with the
+  // panel's headers: tools/tests/web/test-tile-graph-preview.mjs.
+  const TILE_GRAPH_MAX_AGE_MS = 60000;
+  let tileGraphData = null;
+  let tileGraphFetchedMs = 0;
+  let tileGraphFetchInFlight = null;
+  let tileGraphClipSeq = 0;
+
+  // ---- A graph's values on its axis ----
+
+  // graph_today::window: which buckets are today's and where they go.
+  function tileGraphWindow(count, start, periodS, dayStart, dayEnd) {
+    if (!count || !(periodS > 0) || !(dayEnd > dayStart)) return null;
+    const slots = Math.ceil((dayEnd - dayStart) / periodS);
+    const first = Math.min(count, start < dayStart ? Math.ceil((dayStart - start) / periodS) : 0);
+    const lead = Math.trunc((start + first * periodS - dayStart) / periodS);
+    return {first, slots, lead: Math.min(slots, Math.max(0, lead))};
+  }
+
+  // graph_gaps::fill: a missing bucket joined, or with Gap left empty except
+  // in the newest 10 minutes.
+  function tileGraphFill(values, periodS, keepGaps) {
+    const first = values.findIndex(value => value !== null);
+    if (first < 0) return values;
+    const join = !keepGaps || periodS < 300;
+    const newest = Math.max(0, values.length - Math.trunc(600 / periodS));
+    const out = values.slice();
+    if (join) out.fill(values[first], 0, first);
+    for (let i = first + 1; i < out.length; ++i) {
+      if (values[i] !== null) continue;
+      let end = i;
+      while (end < out.length && values[end] === null) ++end;
+      if (join || i >= newest) out.fill(out[i - 1], i, end);
+      i = end - 1;
+    }
+    return out;
+  }
+
+  function tileGraphValues(day, mode, clock) {
+    let values = (day?.values || []).map(value => Number.isFinite(value) ? value : null);
+    if (!values.length) return [];
+    const periodS = day.period_minutes > 0 ? Math.round(day.period_minutes * 60) : Math.trunc(86400 / values.length);
+    let today = null;
+    if ((mode === 15 || mode === 17) && clock?.dayEnd > clock.dayStart) {
+      // Without a start the day ends when the panel got it (its age, seconds).
+      const start = day.range_start > 0 ? day.range_start : clock.now - (day.age || 0) - values.length * periodS;
+      today = tileGraphWindow(values.length, start, periodS, clock.dayStart, clock.dayEnd);
+      if (today) values = values.slice(today.first);
+      if (!values.length) return [];
+    }
+    values = tileGraphFill(values, periodS, mode === 16 || mode === 17);
+    if (!today) return values;
+    const laid = Array(today.slots).fill(null);
+    values.slice(0, today.slots - today.lead).forEach((value, i) => { laid[today.lead + i] = value; });
+    return laid;
+  }
+
+  // One point per four pixels: the mean of each run.
+  function tileGraphReduce(values, target) {
+    if (target < 2 || values.length <= target) return values;
+    return Array.from({length: target}, (_, i) => {
+      const from = Math.trunc(i * values.length / target);
+      const run = values.slice(from, Math.max(from + 1, Math.trunc((i + 1) * values.length / target)))
+        .filter(value => value !== null);
+      return run.length ? run.reduce((sum, value) => sum + value, 0) / run.length : null;
+    });
+  }
+
+  // The line's pieces between gaps as points in the box; a value alone
+  // between two gaps draws nothing, like on the panel.
+  function tileGraphLines(values, w, h, pad) {
+    const known = values.filter(value => value !== null);
+    if (values.length < 2 || !known.length) return [];
+    let min = Math.min(...known), max = Math.max(...known);
+    if (min === max) { min -= 1; max += 1; }
+    const lines = [];
+    let line = [];
+    values.forEach((value, i) => {
+      if (value !== null) {
+        line.push([w * i / (values.length - 1), pad + (h - 2 * pad) * (max - value) / (max - min)]);
+      }
+      if (value === null || i === values.length - 1) {
+        if (line.length > 1) lines.push(line);
+        line = [];
+      }
+    });
+    return lines;
+  }
+
+  const tileGraphNum = value => (Math.round(value * 100) / 100).toString();
+
+  function tileGraphLineSvg(day, mode, clock, box, metrics) {
+    const values = tileGraphReduce(tileGraphValues(day, mode, clock), box.w > 8 ? Math.trunc(box.w / 4) : 96);
+    const lines = tileGraphLines(values, box.w, box.h, metrics.pad);
+    if (!lines.length) return '';
+    const h = tileGraphNum(box.h), id = 'tileGraphClip' + (++tileGraphClipSeq);
+    // Only the lower corners are round (area_graph::round_bottom_corners).
+    let body = `<clipPath id="${id}"><rect y="${tileGraphNum(-box.r)}" width="${tileGraphNum(box.w)}" ` +
+      `height="${tileGraphNum(box.h + box.r)}" rx="${tileGraphNum(box.r)}"/></clipPath><g clip-path="url(#${id})">`;
+    const path = line => line.map(([x, y], i) => `${i ? 'L' : 'M'}${tileGraphNum(x)} ${tileGraphNum(y)}`).join('');
+    for (const line of lines) {
+      body += `<path d="${path(line)}V${h}H${tileGraphNum(line[0][0])}Z" style="fill:var(--control-fill, rgba(255,255,255,0.12))"/>`;
+    }
+    for (const line of lines) {
+      body += `<path d="${path(line)}" style="stroke:var(--icon-shown, currentColor)" fill="none" ` +
+        `stroke-width="${metrics.line}" stroke-linejoin="round" stroke-linecap="round"/>`;
+    }
+    return body + '</g>';
+  }
+
+  // ---- The Energy tile's bars ----
+
+  // Mode 2 shows the whole day, 3 the daylight hours the panel sends, else
+  // 06:00-20:00 (bar_hours.h).
+  function tileGraphBarHours(mode, data) {
+    if (mode !== 3) return [0, 23];
+    const hours = data?.daylight;
+    return Array.isArray(hours) && hours.length === 2 && hours[0] >= 0 && hours[0] <= hours[1] && hours[1] <= 23
+      ? hours : [6, 19];
+  }
+
+  function tileGraphBarsSvg(values, [first, last], box, metrics) {
+    const {edge, room, inset} = metrics;
+    const slots = last - first + 1;
+    const left = room, width = Math.round(box.w) - 2 * room, top = inset, height = Math.round(box.h) - inset - room;
+    if (!Array.isArray(values) || width < slots || height < 4) return '';
+    const known = hour => Number.isFinite(values[hour]);
+    let newest = 23;
+    while (newest >= 0 && !known(newest)) --newest;
+    let max = 0, min = 0;
+    for (let hour = first; hour <= last; ++hour) {
+      if (known(hour)) { max = Math.max(max, values[hour]); min = Math.min(min, values[hour]); }
+    }
+    const span = max - min;
+    const zero = span > 0.0001 ? top + Math.round(max / span * height) : top + height;
+    const barW = Math.max(2, Math.floor(width / slots * 0.62));
+    let body = '';
+    const rect = (x, y, h, mark) => {
+      body += `<rect x="${x}" y="${y}" width="${barW}" height="${h}" style="fill:` +
+        (mark ? 'var(--icon-shown, currentColor)' : 'var(--control-fill, rgba(255,255,255,0.12))') + '"/>';
+    };
+    for (let hour = first; hour <= last; ++hour) {
+      if (!known(hour)) continue;
+      const value = values[hour];
+      const x = left + Math.round((hour - first) * (width - barW) / (slots > 1 ? slots - 1 : 1));
+      if (Math.abs(value) < 0.0001) {
+        rect(x, zero - edge >= top ? zero - edge : zero, edge, true);
+        continue;
+      }
+      const h = Math.max(2, edge, Math.round(Math.abs(value) / span * height));
+      const y = value > 0 ? zero - h : zero;
+      rect(x, y, h, hour === newest);
+      if (hour !== newest) rect(x, value > 0 ? y : y + h - edge, edge, true);
+    }
+    return body;
+  }
+
+  // ---- The tile ----
+
+  // The graph's data on the tile element (applyCompactSensorPreview). A
+  // resize preview's layout names no entity: the tile keeps its own.
+  function setTileGraphData(el, type, mode, layout, shown) {
+    if (!el?.dataset) return;
+    if (!shown) {
+      delete el.dataset.graphMode;
+      return;
+    }
+    el.dataset.graphMode = String(Number(mode));
+    el.dataset.graphType = String(Number(type));
+    el.dataset.graphSpan = String(Number(layout?.span_w) || 1);
+    if (layout?.sensor_entity !== undefined) el.dataset.graphEntity = String(layout.sensor_entity || '').toLowerCase();
+  }
+
+  // The tile's width in whole panel pixels, which decides how many points the
+  // line has; the browser's own measure is a fraction off. A tile shown at
+  // another size than its cells keeps the measure.
+  function tileGraphPanelWidth(measured, span, sizes) {
+    const exact = Math.round(Number(span) * (sizes.cell + sizes.gap) - sizes.gap);
+    return Math.abs(exact - measured) < 2 ? exact : measured;
+  }
+
+  // Panel pixels: the line's room above and below, its width, a bar's edge,
+  // the bars' room at the sides and the bottom, the box's inset, a cell's
+  // width and the gap between cells (web_admin_styles.cpp).
+  const TILE_GRAPH_METRICS = [8, 3, 2, 8, 6, 0, 0];
+  function tileGraphMetrics() {
+    if (typeof document === 'undefined') {
+      const [pad, line, edge, room, inset, cell, gap] = TILE_GRAPH_METRICS;
+      return {pad, line, edge, room, inset, cell, gap};
+    }
+    const raw = String(getComputedStyle(document.documentElement).getPropertyValue('--tile-graph-metrics')).trim();
+    const parts = raw.split(/\s+/).map(Number);
+    const [pad, line, edge, room, inset, cell, gap] =
+      parts.length === 7 && parts.every(Number.isFinite) ? parts : TILE_GRAPH_METRICS;
+    return {pad, line, edge, room, inset, cell, gap};
+  }
+
+  function renderTileGraphPreview(el) {
+    if (!el?.querySelector || !el.dataset) return;
+    let svg = el.querySelector(':scope > .tile-graph-svg');
+    const mode = Number(el.dataset.graphMode) || 0, entity = el.dataset.graphEntity || '';
+    if (!mode) {
+      svg?.remove();
+      return;
+    }
+    refreshTileGraphData();
+    const root = (name, fallback) => {
+      const value = typeof document === 'undefined' ? NaN
+        : parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
+      return Number.isFinite(value) ? value : fallback;
+    };
+    const scale = root('--radius-preview-scale', 1) || 1;
+    const metrics = tileGraphMetrics(), inset = metrics.inset;
+    const W = tileGraphPanelWidth(el.offsetWidth / scale, el.dataset.graphSpan, metrics), H = el.offsetHeight / scale;
+    const top = root('--climate-slots-top', 78 * scale) / scale;
+    const box = {x: inset, y: top, w: W - 2 * inset, h: H - inset - top};
+    box.r = Math.max(0, Math.min(root('--tile-radius-device', 31) - inset, box.w / 2, box.h / 2));
+    let body = '';
+    if (box.w > 8 && box.h > 8) {
+      body = el.dataset.graphType === '14'
+        ? tileGraphBarsSvg(tileGraphData?.energy?.[entity], tileGraphBarHours(mode, tileGraphData), box, metrics)
+        : tileGraphLineSvg(tileGraphData?.graphs?.[entity], mode, tileGraphData?.clock, box, metrics);
+    }
+    if (!body) {
+      svg?.remove();
+      return;
+    }
+    if (!svg) {
+      el.insertAdjacentHTML('afterbegin', '<svg class="tile-graph-svg" aria-hidden="true"></svg>');
+      svg = el.querySelector(':scope > .tile-graph-svg');
+    }
+    svg.setAttribute('viewBox', `0 0 ${tileGraphNum(W)} ${tileGraphNum(H)}`);
+    svg.innerHTML = `<g transform="translate(${tileGraphNum(box.x)} ${tileGraphNum(box.y)})">${body}</g>`;
+  }
+
+  // Asks for the days at most once a minute, only while a tile shows one, and
+  // draws every graph again when they arrive. A failed answer keeps the old.
+  function refreshTileGraphData() {
+    if (typeof fetch !== 'function' || typeof document === 'undefined' || tileGraphFetchInFlight) return;
+    if (tileGraphFetchedMs && Date.now() - tileGraphFetchedMs < TILE_GRAPH_MAX_AGE_MS) return;
+    tileGraphFetchedMs = Date.now();
+    const lower = map => Object.fromEntries(Object.entries(map || {}).map(([id, value]) => [id.toLowerCase(), value]));
+    tileGraphFetchInFlight = fetch('/api/tile_graphs')
+      .then(response => {
+        if (!response.ok) throw new Error('Tile graphs HTTP ' + response.status);
+        return response.json();
+      })
+      .then(raw => {
+        tileGraphData = {clock: {now: raw.now, dayStart: raw.day_start, dayEnd: raw.day_end}, daylight: raw.daylight,
+          graphs: lower(raw.graphs), energy: lower(raw.energy)};
+        document.querySelectorAll('.tile[data-graph-mode]').forEach(renderTileGraphPreview);
+      })
+      .catch(() => {})
+      .finally(() => { tileGraphFetchInFlight = null; });
   }
 
   function persistDrafts() { try { localStorage.setItem('tileDrafts', JSON.stringify(drafts)); } catch (e) {} }
@@ -9541,7 +9804,12 @@ async function saveGestureEdge(select) {
     // color record from the editor (admin-look.js setSensorLookData).
     const sensorLookLayout = () => {
       const layout = {span_w: tileSpan('span_w'), span_h: tileSpan('span_h')};
-      if (document.getElementById(prefix + '_tile_type')?.value !== '1') return layout;
+      const layoutType = document.getElementById(prefix + '_tile_type')?.value;
+      // The graph's or the bars' source (graph-preview.js).
+      if (layoutType === '1' || layoutType === '14') {
+        layout.sensor_entity = document.getElementById(prefix + (layoutType === '14' ? '_energy_entity' : '_sensor_entity'))?.value || '';
+      }
+      if (layoutType !== '1') return layout;
       const number = id => {
         const raw = document.getElementById(prefix + id)?.value;
         return raw === undefined || String(raw).trim() === '' ? undefined : Number(raw);
@@ -9943,6 +10211,15 @@ async function saveGestureEdge(select) {
       }, sensorMetaCache);
     } else {
       tileElem.classList.remove('power-flow-tile', 'power-flow-no-card');
+    }
+    tileElem.classList.remove('energy-summary-no-card');
+    if (previewKind === 'energy_summary' && typeof applyEnergySummaryPreview === 'function') {
+      applyEnergySummaryPreview(tileElem, {
+        sensor_entity: document.getElementById(prefix + '_energy_summary_entity')?.value || '',
+        sensor_display_mode: document.getElementById(prefix + '_energy_summary_show_card')?.checked === false ? 1 : 0,
+        span_w: tileSpan('span_w'),
+        span_h: tileSpan('span_h')
+      }, sensorMetaCache);
     }
     if (typeof applyTileRulesTint === 'function' && typeof collectIconColorRecord === 'function' &&
         typeof iconColorOwnEntity === 'function') {
@@ -13057,7 +13334,7 @@ async function saveGestureEdge(select) {
         if (tile.sensor_entity) value = formatSensorValue(metaValues[tile.sensor_entity] ?? '--', tile.sensor_decimals);
         const unit = resolveUnitValue(tile.sensor_unit || '', tile.sensor_entity || '', metaUnits);
         html += '<div class="tile-value ' + sensorValueClass + '" id="' + tab + '-tile-' + index + '-value">' +
-          escapeHtml(value) +
+          sensorValueHtml(value) +
           (unit ? '<span class="tile-unit">' + escapeHtml(unit) + '</span>' : '') +
           '</div>';
       }
@@ -13143,6 +13420,9 @@ async function saveGestureEdge(select) {
       } else {
         el.classList.remove('power-flow-tile', 'power-flow-no-card');
       }
+      if (previewKind === 'energy_summary' && typeof applyEnergySummaryPreview === 'function') {
+        applyEnergySummaryPreview(el, tile, sensorMeta);
+      }
       if (typeof applyTileRulesTint === 'function') {
         applyTileRulesTint(el, typeValue, tile.icon_colors, tile.sensor_entity || '', sensorMeta);
       }
@@ -13151,6 +13431,7 @@ async function saveGestureEdge(select) {
         if (el.dataset.neutralIdle === '1' && el.dataset.surface !== 'jewel') setTileTintBackground(el, '#FFFFFF', 0, true);
       }
       applyIconDiscTint(el);
+      if (typeof renderTileGraphPreview === 'function') renderTileGraphPreview(el);
       if (previewKind === 'camera') {
         applyCameraPicturePreview(el, cameraPictureOptionsOf(tile), Number(tile.span_h) === 0.5, tile);
       }
@@ -18270,6 +18551,13 @@ function maybeFillTitleFromSensor(tab) {
       'em;vertical-align:' + (0.727 * (1 - ratio) / ratio).toFixed(4) + 'em';
   }
 
+  // A value's markup: a text with line breaks stands on its lines like on the
+  // panel (admin.css .tile-value-lines); one line stays plain text.
+  function sensorValueHtml(value) {
+    const html = escapeHtml(value);
+    return String(value).includes('\n') ? '<span class="tile-value-lines">' + html + '</span>' : html;
+  }
+
   function formatSensorValue(value, decimals) {
     if (value === undefined || value === null) return '--';
     let text = String(value).trim();
@@ -18748,7 +19036,7 @@ function maybeFillTitleFromSensor(tab) {
         const decimals = decimalsInput ? decimalsInput.value : '';
         const value = formatSensorValue(values[entity] ?? '--', decimals);
         const unit = resolveUnitValue(unitInput ? unitInput.value : '', entity, (meta && meta.units) || {});
-        valueElem.innerHTML = escapeHtml(value) +
+        valueElem.innerHTML = sensorValueHtml(value) +
           (unit ? '<span class="tile-unit">' + escapeHtml(unit) + '</span>' : '');
         applySensorValueFontClass(valueElem, valueFontSelect ? valueFontSelect.value : '0');
       }
@@ -19733,6 +20021,151 @@ function maybeFillTitleFromEnergy(tab) {
     if (costEl) costEl.value = ENERGY_SUMMARY_DEFAULT_COST_SOURCE;
     const cardEl = document.getElementById(tab + '_energy_summary_show_card');
     if (cardEl) cardEl.checked = true;
+  }
+
+  // ---- The preview: the panel's model and places (types/energy_summary
+  // summary_model.h, renderer.cpp) ----
+
+  const ENERGY_SUMMARY_MISSING = '\u2013';
+
+  // One group of exactly n comma-separated fields: an empty field is a value
+  // Home Assistant does not have (null), anything but a number makes the
+  // whole text invalid (undefined).
+  function energySummaryGroup(text, n) {
+    const fields = text.split(',');
+    if (fields.length !== n) return undefined;
+    const values = fields.map(field => field === '' ? null
+      : /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(field) && field.length < 32 ? Math.fround(Number(field)) : undefined);
+    return values.some(value => value === undefined || (value !== null && !Number.isFinite(value))) ? undefined : values;
+  }
+
+  function energySummaryParse(text) {
+    text = String(text ?? '').trim();
+    if (text.length > 255) return null;
+    const groups = text.split('|');
+    if (groups.length !== 4 || groups[0] !== 'v1') return null;
+    const came = energySummaryGroup(groups[1], 3), went = energySummaryGroup(groups[2], 4);
+    const money = energySummaryGroup(groups[3], 4);
+    if (!came || !went || !money) return null;
+    return {came, went, bought: money[0], sold: money[1], market: money[2], saved: money[3]};
+  }
+
+  // printf's rounding, like the panel: an exact half goes to the even digit
+  // (1.25 is "1.2"; toFixed gives "1.3"). A float times 1000 is still exact.
+  function energySummaryFixed(value, decimals) {
+    const step = Math.pow(10, decimals), scaled = Math.fround(value) * step, low = Math.floor(scaled);
+    return ((scaled - low === 0.5 ? low + (low & 1) : Math.round(scaled)) / step).toFixed(decimals);
+  }
+
+  function energySummaryEur(value, decimals, plus = false) {
+    if (value === null) return ENERGY_SUMMARY_MISSING;
+    let v = Math.fround(value);
+    if (Math.abs(v) < Math.fround(0.5 * Math.pow(10, -decimals))) v = 0;
+    return (v < 0 ? '-' : plus && v > 0 ? '+' : '') + '\u20ac' + energySummaryFixed(Math.abs(v), decimals);
+  }
+
+  // Every figure as the panel writes it; an unavailable text shows dashes.
+  function energySummaryFigures(text) {
+    const s = energySummaryParse(text) ||
+      {came: [null, null, null], went: [null, null, null, null], bought: null, sold: null, market: null, saved: null};
+    const column = values => {
+      const sum = values.reduce((total, value) => Math.fround(total + (value ?? 0)), 0);
+      return {any: values.some(value => value !== null), sum: energySummaryFixed(sum, 1), rows: values.map(value => ({
+        value: value === null ? ENERGY_SUMMARY_MISSING : energySummaryFixed(value, 1),
+        share: value === null || !(sum > 0) ? 0 : Math.round(Math.fround(value / sum) * 100),
+        known: value !== null
+      }))};
+    };
+    const grid = s.came[2];
+    return {
+      came: column(s.came), went: column(s.went),
+      net: energySummaryEur(s.bought === null || s.sold === null ? null : Math.fround(s.bought - s.sold), 2),
+      bought: energySummaryEur(s.bought, 2), sold: energySummaryEur(s.sold, 2, true),
+      paid: energySummaryEur(s.bought === null || grid === null || grid <= Math.fround(0.005) ? null : Math.fround(s.bought / grid), 3),
+      market: energySummaryEur(s.market, 3), saved: energySummaryEur(s.saved, 2),
+      soldGood: s.sold !== null && s.sold > 0.004, savedGood: s.saved !== null && s.saved > 0.004
+    };
+  }
+
+  // The places in panel pixels of a tile width x height, inside its padding.
+  function energySummaryLayout(tileW, tileH) {
+    const L = ENERGY_SUMMARY_LAYOUT;
+    const width = Math.round(tileW) - 2 * L.padH, height = Math.round(tileH) - 2 * L.padV;
+    const colW = Math.trunc((width - 2 * L.gap) * 10 / 32);
+    const headH = L.line16 + L.space8;
+    const moneyTop = headH + L.line40 + L.space6;
+    return {width, height, colW, moneyW: width - 2 * L.gap - 2 * colW, x1: colW + L.gap, x2: 2 * (colW + L.gap), headH,
+      rowH: Math.max(L.line20 + 8, Math.trunc((height - 2 * headH) / 4)), totalY: height - L.line16,
+      moneyTop, moneyLine: Math.trunc((height - moneyTop) / 4)};
+  }
+
+  function energySummaryHtml(text, tileW, tileH, light) {
+    const T = ENERGY_SUMMARY_I18N, L = ENERGY_SUMMARY_LAYOUT, l = energySummaryLayout(tileW, tileH);
+    const figures = energySummaryFigures(text);
+    const main = 'var(--pv-text, #fff)', second = 'var(--pv-text-secondary, #d8dee9)', good = '#43A047';
+    const muted = light ? '#6E6E6E' : '#8C8C8C';
+    let html = '';
+    const label = (size, color, x, y, w, align, value) => {
+      const line = L['line' + size];
+      html += '<div style="position:absolute;left:' + (L.padH + x) + 'px;top:' + (L.padV + y) + 'px;width:' + Math.max(1, w) +
+        'px;height:' + line + 'px;line-height:' + line + 'px;font-size:' + size + 'px;text-align:' + align + ';color:' + color +
+        ';white-space:pre;overflow:hidden;text-overflow:ellipsis">' + escapeHtml(value) + '</div>';
+    };
+    const barH = Math.max(3, L.space4);
+    const bar = (x, y, w, color, opacity) => {
+      html += '<div style="position:absolute;left:' + (L.padH + x) + 'px;top:' + (L.padV + y) + 'px;width:' + w + 'px;height:' + barH +
+        'px;border-radius:' + Math.trunc(barH / 2) + 'px;background:' + color + ';opacity:' + opacity + '"></div>';
+    };
+    const column = (x, title, names, colors, side) => {
+      const w = l.colW, pctW = Math.max(40, Math.trunc(w / 6)), valueW = Math.trunc(w * 3 / 10);
+      label(16, second, x, 0, w, 'left', title);
+      side.rows.forEach((row, i) => {
+        const top = l.headH + i * l.rowH;
+        label(20, main, x, top, w - valueW - pctW - 6, 'left', names[i]);
+        label(20, main, x + w - pctW - valueW, top, valueW, 'right', row.value);
+        label(16, second, x + w - pctW, top + Math.trunc((L.line20 - L.line16) / 2), pctW, 'right', row.known ? row.share + '%' : '');
+        bar(x, top + L.line20 + 2, w, second, 0.2);
+        bar(x, top + L.line20 + 2, Math.max(0, Math.trunc(w * row.share / 100)), colors[i], 1);
+      });
+      label(16, second, x, l.totalY, w, 'left', T.total + '  ' + (side.any ? side.sum + ' kWh' : ENERGY_SUMMARY_MISSING));
+    };
+    column(0, T.cameFrom, [T.solar, T.battery, T.grid], ['#EF9F27', '#1D9E75', '#378ADD'], figures.came);
+    column(l.x1, T.wentTo, [T.house, T.heatPump, T.battery, T.gridSold], ['#7F77DD', '#D85A30', '#1D9E75', '#378ADD'], figures.went);
+    label(16, second, l.x2, 0, l.moneyW, 'left', T.costToday);
+    label(40, main, l.x2, l.headH - L.space4, l.moneyW, 'left', figures.net);
+    const money = [
+      [T.bought, figures.came.rows[2].value + ' kWh  ' + figures.bought, main],
+      [T.sold, figures.went.rows[3].value + ' kWh  ' + figures.sold, figures.soldGood ? good : main],
+      [T.paid, figures.paid, main],
+      [T.saved, figures.saved, figures.savedGood ? good : main]
+    ];
+    money.forEach(([name, value, color], i) => {
+      const y = l.moneyTop + i * l.moneyLine, w = Math.trunc(l.moneyW * (i === 3 ? 2 : 3) / 5);
+      label(16, second, l.x2, y, l.moneyW - w, 'left', name);
+      label(16, color, l.x2 + l.moneyW - w, y, w, 'right', value);
+      if (i === 2) label(16, muted, l.x2 + l.moneyW - w, y + L.line16, w, 'right', T.market + ' ' + figures.market);
+    });
+    return html;
+  }
+
+  // Draws the tile in panel pixels, scaled like the rest of the preview.
+  function applyEnergySummaryPreview(el, tile, meta) {
+    if (!el || typeof ENERGY_SUMMARY_LAYOUT === 'undefined') return;
+    el.querySelectorAll(':scope > .tile-icon, :scope > .tile-title, :scope > .tile-value, :scope > .energy-summary-preview')
+      .forEach(node => node.remove());
+    const rootStyle = getComputedStyle(el.isConnected ? el : document.documentElement);
+    const css = name => parseFloat(rootStyle.getPropertyValue(name)) || 0;
+    const scale = css('--radius-preview-scale') || 0.5, gap = css('--preview-gap');
+    const extent = (span, cell, shown) => (cell > 0 ? Math.max(1, Number(span) || 1) * (cell + gap) - gap : shown) / scale;
+    const width = extent(tile?.span_w, css('--preview-cell-w'), el.offsetWidth);
+    const height = extent(tile?.span_h, css('--preview-cell-h'), el.offsetHeight);
+    const onCard = Number(tile?.sensor_display_mode) !== 1;
+    el.classList.toggle('energy-summary-no-card', !onCard);
+    if (!onCard) el.style.setProperty('--tile-border-tint', 'transparent');
+    // -3px: from the card's edge, under the editor's border (.tile).
+    el.insertAdjacentHTML('afterbegin', '<div class="energy-summary-preview" style="position:absolute;left:-3px;top:-3px;width:' +
+      width.toFixed(2) + 'px;height:' + height.toFixed(2) + 'px;transform:scale(' + scale + ');transform-origin:0 0;' +
+      'pointer-events:none">' + energySummaryHtml(meta?.values?.[tile?.sensor_entity || ''], width, height, panelLight()) + '</div>');
   }
 // Generated by tools/generate-weather-icon-fonts.mjs from
 // tools/weather-icons/parts.mjs. Do not edit by hand.

@@ -3,6 +3,7 @@
 #include "src/web/server/render/web_admin_styles.h"
 #include "src/web/server/assets/web_admin_assets.h"
 #include "src/types/climate/layout.h"
+#include "src/types/energy/renderer.h"
 #include "src/tiles/config/tile_config.h"
 #include "src/tiles/runtime/tile_renderer_fonts.h"
 #include "src/tiles/icons/mdi_icons.h"
@@ -427,6 +428,22 @@ void appendPreviewScaleVars(String& html, const char* selector = ":root", bool p
       html += String(tile_layout::scale(px));
       html += px == 11 ? ";" : " ";
     }
+  }
+  {
+    // The graphs' and bars' sizes in panel pixels (web/admin/tiles/
+    // graph-preview.js): the line's room and width (types/sensor/renderer.cpp),
+    // a bar's edge and the bars' room (types/energy/renderer.cpp), the box's
+    // inset, a cell's width and the gap between cells.
+    html += "--tile-graph-metrics:";
+    for (const int px : {8, 3, 2}) {
+      html += String(tile_layout::scale(px));
+      html += " ";
+    }
+    for (const int px : {energy_bars_room(), climate_layout::kOuterInset, GRID_CELL_W, GRID_GAP}) {
+      html += String(px);
+      html += " ";
+    }
+    html += ";";
   }
   html += "--settings-panel-width:";
   html += String(settings_panel_target_width_px());

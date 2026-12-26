@@ -17,5 +17,9 @@ struct EnergyEntryData;
 // hours and redraw (sensor_display_mode 2).
 void energy_tile_bars_update(const EnergyEntryData& entry);
 
+// The bars' room inside their box at the sides and the bottom, in panel
+// pixels, for the Web Admin preview.
+int energy_bars_room();
+
 // An Energy tile with a source exists on a built grid.
 bool energy_tiles_alive();

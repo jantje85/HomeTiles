@@ -64,6 +64,7 @@
 #include "src/types/energy/web_html.h"
 #include "src/types/power_flow/web_html.h"
 #include "src/types/energy_summary/web_html.h"
+#include "src/types/energy_summary/web_scripts.h"
 #include "src/types/weather/web_html.h"
 #include "src/types/media/web_html.h"
 #include "src/types/climate/web_html.h"
@@ -704,7 +705,7 @@ const TileTypeDescriptor kTileTypes[] = {
     apply_energy_summary_wrapper,
     append_energy_summary_fields_wrapper,
     append_no_scripts,
-    append_no_scripts
+    append_energy_summary_scripts
   },
   {
     TILE_WEATHER,

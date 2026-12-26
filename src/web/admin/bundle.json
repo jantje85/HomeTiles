@@ -25,6 +25,7 @@
     "src/web/admin/folders/navigation.js",
     "src/web/admin/folders/session-cache.js",
     "src/web/admin/tiles/layout.js",
+    "src/web/admin/tiles/graph-preview.js",
     "src/web/admin/tiles/drafts.js",
     "src/web/admin/tiles/clipboard.js",
     "src/web/admin/tiles/editor.js",

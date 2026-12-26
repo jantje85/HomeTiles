@@ -1058,7 +1058,7 @@
         if (tile.sensor_entity) value = formatSensorValue(metaValues[tile.sensor_entity] ?? '--', tile.sensor_decimals);
         const unit = resolveUnitValue(tile.sensor_unit || '', tile.sensor_entity || '', metaUnits);
         html += '<div class="tile-value ' + sensorValueClass + '" id="' + tab + '-tile-' + index + '-value">' +
-          escapeHtml(value) +
+          sensorValueHtml(value) +
           (unit ? '<span class="tile-unit">' + escapeHtml(unit) + '</span>' : '') +
           '</div>';
       }
@@ -1144,6 +1144,9 @@
       } else {
         el.classList.remove('power-flow-tile', 'power-flow-no-card');
       }
+      if (previewKind === 'energy_summary' && typeof applyEnergySummaryPreview === 'function') {
+        applyEnergySummaryPreview(el, tile, sensorMeta);
+      }
       if (typeof applyTileRulesTint === 'function') {
         applyTileRulesTint(el, typeValue, tile.icon_colors, tile.sensor_entity || '', sensorMeta);
       }
@@ -1152,6 +1155,7 @@
         if (el.dataset.neutralIdle === '1' && el.dataset.surface !== 'jewel') setTileTintBackground(el, '#FFFFFF', 0, true);
       }
       applyIconDiscTint(el);
+      if (typeof renderTileGraphPreview === 'function') renderTileGraphPreview(el);
       if (previewKind === 'camera') {
         applyCameraPicturePreview(el, cameraPictureOptionsOf(tile), Number(tile.span_h) === 0.5, tile);
       }

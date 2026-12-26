@@ -154,11 +154,12 @@
     for (const size of [20, 24, 32, 40]) el.classList.toggle('switch-value-' + size, tallSize === size);
     // A Sensor graph tile (display mode 2, 15 scoped to today, 16 and 17 with gaps) has the Switch header beside the
     // disc at the half-height value sizes (types/sensor/renderer.cpp); its
-    // graph needs the Bridge's history, so the box below stays empty like
-    // the panel's before the history arrives. An Energy tile with bars has
+    // graph comes from the days the panel keeps (graph-preview.js), the box
+    // stays empty until then. An Energy tile with bars has
     // the same header and box (types/energy/renderer.cpp).
     const sensorGraph = ((Number(type) === 1 && [2, 15, 16, 17].includes(Number(mode))) || (Number(type) === 14 && (Number(mode) === 2 || Number(mode) === 3))) && !halfHeight;
     el.classList.toggle('sensor-graph', sensorGraph);
+    if (typeof setTileGraphData === 'function') setTileGraphData(el, type, mode, layout, sensorGraph);
     // The looks below the header (types/sensor/sensor_look.h, admin-look.js):
     // the graph's header with the value beside the disc, or the title alone
     // right-aligned with the value inside the arc or ring.
@@ -180,6 +181,7 @@
     el.classList.toggle('text-compact', Number(type) === 10 && halfHeight);
     if (Number(type) === 9) fitCompactClockPreview(el);
     if (typeof renderSensorLookPreview === 'function') renderSensorLookPreview(el);
+    if (typeof renderTileGraphPreview === 'function') renderTileGraphPreview(el);
   }
 
   // Every bound is the shown grid (placeCols/placeRows, the server's

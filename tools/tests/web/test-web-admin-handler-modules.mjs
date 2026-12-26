@@ -21,6 +21,7 @@ const owners = {
   'web_admin_tiles.cpp': ['GetTiles', 'SaveTiles', 'ReorderTiles', 'GetSensorValues',
     'GetEntityOptions', 'GetMdiIcons', 'StartEntitySearch', 'GetEntitySearch', 'GetCameraSources', 'GetViewTargets', 'SaveRadarSource', 'GetFolders', 'GetFolderTab', 'SaveFolderAccess', 'DeleteFolder',
     'GetLayouts', 'SaveLayouts', 'SwitchLayout', 'SavePages'],
+  'web_admin_tile_graphs.cpp': ['GetTileGraphs'],
   'web_admin_screensaver.cpp': ['GetScreensaver', 'SaveScreensaver', 'GetScreensaverWallpaper'],
   'web_admin_files.cpp': ['GetSdImages',
     'FileManagerList', 'FileManagerDownload', 'FileManagerDelete', 'FileManagerRename',
