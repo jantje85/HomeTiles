@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { ICONS, make } from '../../../pc/tools/demo-data.mjs';
+import { findCompiler } from '../../lib/cpp-host.mjs';
 
 const root = new URL('../../../', import.meta.url);
 const read = (file) => fs.readFileSync(new URL(file, root), 'utf8').replace(/\r\n/g, '\n');
@@ -56,6 +57,35 @@ for (const [, line] of read('pc/CMakeLists.txt').matchAll(/set\(VIEW_OLD_\d "([^
   assert.ok(read('src/ui/navigation/view_navigation.cpp').includes(line), line);
 }
 
+// Whatever a shared source takes from the chip is there without one as well:
+// v0.9.13 locked the USB port during an update and waited with a function of the
+// ESP32's ROM, and neither the demo nor the Windows program built any more
+// (2026-12-26). The compiler lists the headers the build would ask for, those
+// it does not find by their bare name.
+{
+  const replaced = new Set(read('pc/platform/replaced.txt').split('\n').filter((line) => line && !line.startsWith('#')));
+  const listed = spawnSync('git', ['ls-files', '--cached', 'src'], { cwd: fileURLToPath(root), encoding: 'utf8' });
+  assert.equal(listed.status, 0, listed.stderr);
+  const chip = /#include\s*[<"](?:esp_|driver\/|hal\/|soc\/|rom\/|freertos\/|bootloader)/;
+  const shared = listed.stdout.split('\n').filter((file) => /\.(?:c|cpp|h)$/.test(file) && !file.startsWith('src/devices/') && !replaced.has(file))
+    .filter((file) => fs.existsSync(new URL(file, root)) && chip.test(read(file)));
+  assert.ok(shared.includes('src/core/display/dma2d_arbiter.cpp') && shared.length > 50, `${shared.length} sources`);
+  const compiler = findCompiler();
+  if (compiler) {
+    const asked = spawnSync(compiler, ['-x', 'c++', '-std=c++17', '-M', '-MG', '-w', '-nostdinc', '-U_WIN32', '-DDEVICE_LINUX=1', '-DARDUINO=10819', '-DESP32=1',
+      '-DBOARD_HAS_PSRAM=1', '-DLV_CONF_INCLUDE_SIMPLE', '-DHOMETILES_CI_TARGET', '-include', 'esp_attr.h', '-Ipc/platform/overlay', '-Ipc/platform/include', '-I.',
+      ...shared.filter((file) => !file.endsWith('.h'))], { cwd: fileURLToPath(root), encoding: 'utf8', maxBuffer: 1 << 28 });
+    const headers = new Set(asked.stdout.replace(/\\\r?\n/g, ' ').split(/\s+/).map((name) => name.replaceAll('\\', '/')));
+    assert.ok(headers.has('pc/platform/include/esp_rom_sys.h'), asked.stderr.slice(0, 2000));
+    const gone = [...headers].filter((name) => /^(?:esp_|driver\/|hal\/|soc\/|rom\/|freertos\/|bootloader)/.test(name));
+    assert.deepEqual(gone, [], 'headers of the chip that pc/platform/include lacks');
+  }
+  const here = read('pc/platform/include/esp_rom_sys.h');
+  for (const file of shared) for (const [, name] of read(file).matchAll(/\b(esp_rom_(?!sys\b|md5)\w+)\s*\(/g)) {
+    assert.match(here, new RegExp(`\\b${name}\\b`), `${file}: ${name}`);
+  }
+}
+
 // The demo's data: a tar file with the dashboards and the icons of that size.
 for (const [size, px] of Object.entries(ICONS)) {
   const tar = make(size).toString('latin1');
@@ -65,3 +95,19 @@ for (const [size, px] of Object.entries(ICONS)) {
 const picture = spawnSync(process.execPath, [fileURLToPath(new URL('pc/tests/page_slide_test.mjs', root))], { encoding: 'utf8' });
 assert.equal(picture.status, 0, picture.stdout + picture.stderr);
 console.log(`PC builds: ${sizes.length} sizes with every release, the website takes them from there`);
+
+// The demo's pages move along with the finger from the start (user 2026-12-26);
+// on a panel that stays off until it is switched on.
+{
+  const tar = make('480x480').toString('latin1');
+  const at = tar.indexOf('./nvs/tab5_config/page_follow\0');
+  assert.ok(at > 0 && at === tar.lastIndexOf('./nvs/tab5_config/page_follow\0'), 'once');
+  assert.equal(tar.slice(at + 512, at + 514), '\x01\x01', 'on, kept as sw_home is');
+}
+// On a phone the demo keeps the panel chosen in step 1, however it is held (it
+// changed to an upright one without page tabs), and both badges of the README
+// lead to the top of the page, where the panel is chosen.
+const startPage = read('website/start/index.html');
+assert.doesNotMatch(startPage, /UPRIGHT|phoneFormat/);
+assert.match(startPage, /if \(phone && isFull\(\)\) \{\s*clearTimeout\(stopTimer\);\s*opened = true;\s*if \(!panel\) start\(format\);/);
+assert.doesNotMatch(read('README.md'), /github\.io\/#flash/);

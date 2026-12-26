@@ -17,6 +17,7 @@
 #include <freertos/FreeRTOS.h>
 #include <hal/cache_ll.h>
 #include <hal/dw_gdma_ll.h>
+#include <hal/efuse_hal.h>
 #include <soc/mipi_dsi_bridge_struct.h>
 
 #include <cstring>
@@ -29,6 +30,7 @@
 #include "src/devices/common/p4_dsi_slide_rows.h"
 #include "src/devices/common/p4_slide_tests.h"
 #include "src/devices/common/p4_frame_copier.h"
+#include "src/devices/common/p4_work_slide.h"
 #include "src/ui/navigation/page_slide_motion.h"
 
 namespace p4_dsi_page_slide {
@@ -59,13 +61,26 @@ struct Kind {
   dw_gdma_burst_items_t items;  // 8 bytes each, for one request
   uint8_t step;                 // pieces are whole numbers of so many pixels
   bool calm;                    // without the bridge's pause after each piece
+  bool grouped;                 // the bridge is told that a picture has many
   const char* name;
 };
+// Their places are kept in NVS: new ones go to the end. An ESP32-P4 v3.2 stops
+// asking after some six pieces sent the first way (Waveshare 5-inch,
+// 2026-12-25). The chip's manual (1.0, 44.4.1) wants the bridge told that a
+// picture has more than one: grouped. Which of them it takes is not known yet.
 constexpr Kind kKinds[] = {
-    {DW_GDMA_BURST_ITEMS_256, 4, false, "2048"}, {DW_GDMA_BURST_ITEMS_8, 32, false, "64"},
-    {DW_GDMA_BURST_ITEMS_4, 16, false, "32"},    {DW_GDMA_BURST_ITEMS_256, 4, true, "2048 calm"},
+    {DW_GDMA_BURST_ITEMS_256, 4, false, false, "2048"}, {DW_GDMA_BURST_ITEMS_8, 32, false, false, "64"},
+    {DW_GDMA_BURST_ITEMS_4, 16, false, false, "32"},    {DW_GDMA_BURST_ITEMS_256, 4, true, false, "2048 calm"},
+    {DW_GDMA_BURST_ITEMS_256, 4, false, true, "2048 grouped"}, {DW_GDMA_BURST_ITEMS_256, 4, true, true, "2048 grouped calm"},
 };
 constexpr int kKindCount = sizeof(kKinds) / sizeof(kKinds[0]);
+// Tried in this order: the manual's way first, and a page moves best in the
+// smallest steps.
+constexpr uint8_t kKindOrder[] = {0, 4, 5, 3, 1, 2};
+static_assert(sizeof(kKindOrder) == kKindCount && kKinds[p4_slide_tests::kGrouped].grouped, "every kind has its turn");
+// The bridge counts to 15 pieces and starts again. A picture has to have a
+// whole number of such groups, or the panel stays on one color.
+constexpr uint32_t kGroup = 15;
 // Up and down a page moves by the kind's step: 32 pixels would jerk.
 constexpr int kUprightStep = 16;
 
@@ -87,6 +102,7 @@ T& field(void* object, size_t offset) {
 
 Config g_config;
 bool g_ready = false;
+bool g_whole_bursts = false;   // a picture is a whole number of the bridge's requests
 bool g_whole_rows = false;     // three pieces a picture are possible here
 uint32_t g_plain_bytes = 0;    // a piece of the test of the ring alone
 // Row by row, sideways (two pieces a row) and upright (three): the kind that
@@ -97,6 +113,23 @@ bool g_no_cards = false;  // the panel stopped at one before
 bool g_copies = false;  // copies made during a slide do not starve the panel
 int g_ring_kind = -1;
 uint32_t g_ring_control = 0;
+// The bridge's way with pieces: the driver's, and the one of the ring's kind.
+// Changed only while the channel rests between two pictures.
+struct BridgeWay {
+  uint32_t block = 0;
+  uint32_t interval = 0;
+  uint32_t flow = 0;
+};
+DRAM_ATTR bool g_whole_grouped = false;  // the bridge is told of the short list's pieces
+// Every picture put together in memory (p4_work_slide.h): the way of a panel
+// that takes a few large pieces only, for all a slide can do.
+bool g_work_ready = false;
+DRAM_ATTR bool g_work = false;  // this slide
+DRAM_ATTR p4_work_slide::Shown g_work_shown;
+volatile bool g_work_behind = false;  // the last picture is not quite where the page is
+bool g_work_trial = false;
+DRAM_ATTR BridgeWay g_driver_way;
+DRAM_ATTR BridgeWay g_ring_way;
 dw_gdma_channel_handle_t g_channel = nullptr;
 DRAM_ATTR AllDone g_driver_done = nullptr;
 dw_gdma_link_list_handle_t g_list = nullptr;
@@ -170,6 +203,27 @@ struct Window {
 DRAM_ATTR bool g_is_card = false;
 DRAM_ATTR card_grow::Run g_run;
 DRAM_ATTR Window g_windows[card_grow::kMostSizes];
+
+__attribute__((always_inline)) inline void set_bridge(const BridgeWay& way) {
+  if (MIPI_DSI_BRIDGE.dma_flow_ctrl.val != way.flow) MIPI_DSI_BRIDGE.dma_flow_ctrl.val = way.flow;
+  if (MIPI_DSI_BRIDGE.dma_block_interval.val != way.block) MIPI_DSI_BRIDGE.dma_block_interval.val = way.block;
+  if (MIPI_DSI_BRIDGE.dma_frame_interval.val != way.interval) MIPI_DSI_BRIDGE.dma_frame_interval.val = way.interval;
+}
+
+// The driver's way with `pieces` in a group; one is no group.
+__attribute__((always_inline)) inline BridgeWay grouped_way(uint32_t pieces) {
+  BridgeWay way = g_driver_way;
+  if (pieces < 2) return way;
+  dsi_brg_dma_frame_interval_reg_t interval;
+  dsi_brg_dma_flow_ctrl_reg_t flow;
+  interval.val = way.interval;
+  flow.val = way.flow;
+  interval.dma_multiblk_en = 1;
+  flow.dma_flow_multiblk_num = pieces;
+  way.interval = interval.val;
+  way.flow = flow.val;
+  return way;
+}
 
 // Four bytes at a time; both ends are aligned to them.
 __attribute__((always_inline)) inline void copy_words(uint8_t* to, const uint8_t* from, uint32_t bytes) {
@@ -286,34 +340,74 @@ __attribute__((always_inline)) inline void hook_ring(bool on) {
 }
 
 // A part of the card, or the whole screen with it or without it.
-__attribute__((always_inline)) inline void compose_card(int32_t picture) {
+__attribute__((always_inline)) inline void compose_card(p4_dsi_slide::RowFrame& frame, int32_t picture) {
   if (picture == card_grow::Run::kWhole || picture == card_grow::Run::kWithout) {
-    p4_dsi_slide::compose_whole(g_feed.frame, g_panel, picture == card_grow::Run::kWhole ? g_to : g_from);
+    p4_dsi_slide::compose_whole(frame, g_panel, picture == card_grow::Run::kWhole ? g_to : g_from);
     return;
   }
   const Window& window = g_windows[picture];
-  p4_dsi_slide::compose_window(g_feed.frame, g_panel, window.at, window.rounding, g_to, g_from);
+  p4_dsi_slide::compose_window(frame, g_panel, window.at, window.rounding, g_to, g_from);
+}
+
+// The next picture for the work pages, in their task.
+struct Composed {
+  int32_t place = INT32_MIN;
+  bool new_head = false;
+  bool opened = false;
+  uint32_t turn = 0;
+} g_composed;
+bool compose_work(p4_work_slide::Next& next) {
+  static p4_work_pages::Layout trial_at;
+  portENTER_CRITICAL(&g_lock);
+  const int32_t wanted = g_is_card ? g_run.next() : g_motion.next(static_cast<uint32_t>(esp_timer_get_time()));
+  portEXIT_CRITICAL(&g_lock);
+  // Along the panel's rows each work page has places of its own.
+  const bool along_rows = !g_is_card && !g_work_trial && way_is_upright(g_way) != g_panel.lies;
+  const int32_t last = g_composed.place == INT32_MIN ? 0 : g_composed.place;
+  const int32_t place = along_rows ? p4_work_pages::place_in(next.work_page, wanted, last, g_length) : wanted;
+  g_work_behind = place != wanted;
+  Composed now = g_composed;
+  now.place = place;
+  now.opened = g_opened;
+  // The head turns to the new page's when that one will stay, or is mostly in.
+  now.new_head = now.opened && (g_forward || place * 2 > g_length);
+  if (!next.again && !g_work_trial && now.place == g_composed.place && now.new_head == g_composed.new_head && now.opened == g_composed.opened) return false;
+  next.redrawn = now.opened && !g_composed.opened;
+  if (g_is_card) compose_card(*next.frame, place);
+  else p4_dsi_slide::compose_rows(*next.frame, g_panel, g_way, place, g_from, g_to, now.new_head ? g_to : g_from, p4_dsi_slide::Moving());
+  if (g_work_trial) {
+    // Each piece in its place, from a memory that begins somewhere else every
+    // time: the panel's work without anything to see.
+    p4_dsi_slide::stand_still(*next.frame, g_from, g_to);
+    trial_at.rows = static_cast<int32_t>((now.turn * 37 + 5) % g_rows);
+    next.at = &trial_at;
+  }
+  ++now.turn;
+  g_composed = now;
+  return true;
 }
 
 // The end of a picture: the DMA rests until it gets the next one.
 bool IRAM_ATTR picture_done(dw_gdma_channel_handle_t channel, const dw_gdma_trans_done_event_data_t* event, void* user) {
   const uint32_t now = static_cast<uint32_t>(esp_timer_get_time());
+  bool yields = false;
+  if (g_ending) {
+    // The last picture is out: the driver goes on.
+    hook_ring(false);
+    field<volatile AllDone>(g_channel, kChannelAllDone) = g_driver_done;
+    g_ending = false;
+    g_ring_on = false;
+    set_bridge(g_driver_way);
+    return g_driver_done(channel, event, user);
+  }
   if (g_row_by_row) {
-    if (g_ending) {
-      // The ring's last picture is out: the driver goes on.
-      hook_ring(false);
-      field<volatile AllDone>(g_channel, kChannelAllDone) = g_driver_done;
-      g_ending = false;
-      g_ring_on = false;
-      return g_driver_done(channel, event, user);
-    }
     portENTER_CRITICAL_ISR(&g_lock);
     const int32_t place = g_is_card ? g_run.next() : g_motion.next(now);
     portEXIT_CRITICAL_ISR(&g_lock);
     // The head turns to the new page's when that one will stay, or is mostly in.
     const bool new_head = g_opened && (g_forward || place * 2 > g_length);
     if (g_is_card) {
-      compose_card(place);
+      compose_card(g_feed.frame, place);
     } else if (!g_plain) {
       p4_dsi_slide::compose_rows(g_feed.frame, g_panel, g_way, place, g_from, g_to, new_head ? g_to : g_from, g_moving, g_coming);
       if (g_still) p4_dsi_slide::stand_still(g_feed.frame, g_from, g_to);
@@ -324,6 +418,7 @@ bool IRAM_ATTR picture_done(dw_gdma_channel_handle_t channel, const dw_gdma_tran
     });
     portEXIT_CRITICAL_ISR(&g_ring_lock);
     __sync_synchronize();
+    set_bridge(g_ring_way);
     // Here the channel rests. Switched on while it ran, its events never
     // reached the CPU (V2 b16).
     DW_GDMA.ch[g_channel_id].int_clr0.val = kRingEvents;
@@ -333,9 +428,20 @@ bool IRAM_ATTR picture_done(dw_gdma_channel_handle_t channel, const dw_gdma_tran
     dw_gdma_ll_channel_set_link_list_head_addr(DW_GDMA_LL_GET_HW(0), static_cast<uint8_t>(g_channel_id),
                                                reinterpret_cast<uint32_t>(g_ring));
   } else {
-    // A flash write has the cache off: PSRAM cannot be read, the last short
-    // list is shown once more.
-    if (spi_flash_cache_enabled()) {
+    if (g_work) {
+      // What is ready, or the same once more.
+      bool woken = false;
+      if (p4_work_slide::next_picture(now, g_work_shown, woken)) {
+        for (uint32_t i = 0; i < g_work_shown.count; ++i) {
+          g_items[i]->sar_lo.sar0 = g_work_shown.from[i];
+          g_items[i]->block_ts_lo.block_ts = g_work_shown.bytes[i] / 8 - 1;
+        }
+        g_used = g_work_shown.count;
+      }
+      yields = woken;
+    } else if (spi_flash_cache_enabled()) {
+      // A flash write has the cache off: PSRAM cannot be read, the last short
+      // list is shown once more.
       portENTER_CRITICAL_ISR(&g_lock);
       const int32_t place = g_motion.next(now);
       portEXIT_CRITICAL_ISR(&g_lock);
@@ -348,6 +454,7 @@ bool IRAM_ATTR picture_done(dw_gdma_channel_handle_t channel, const dw_gdma_tran
       marks.is_last = i + 1 == g_used;
       dw_gdma_lli_set_block_markers(g_items[i], marks);
     }
+    set_bridge(grouped_way(g_whole_grouped ? g_used : 1));
     dw_gdma_channel_use_link_list(channel, g_list);
   }
   dw_gdma_channel_enable_ctrl(channel, true);
@@ -355,7 +462,8 @@ bool IRAM_ATTR picture_done(dw_gdma_channel_handle_t channel, const dw_gdma_tran
   if (g_pictures && now - g_last_us > g_longest_us) g_longest_us = now - g_last_us;
   g_last_us = now;
   g_pictures = g_pictures + 1;
-  return g_refresh_done ? g_refresh_done(static_cast<esp_lcd_panel_handle_t>(user), nullptr, nullptr) : false;
+  const bool told = g_refresh_done ? g_refresh_done(static_cast<esp_lcd_panel_handle_t>(user), nullptr, nullptr) : false;
+  return told || yields;
 }
 
 void hook(bool on) {
@@ -402,7 +510,18 @@ void use_kind(int kind) {
   control.val = g_ring_control;
   control.dst_msize = kKinds[kind].items;
   for (uint32_t i = 0; i < kRing; ++i) g_ring_uncached[i].ctrl_lo.val = control.val;
-  MIPI_DSI_BRIDGE.dma_frame_interval.dma_frame_interval_en = kKinds[kind].calm ? 0 : 1;
+  // Taken over with the ring's first picture.
+  g_feed.group = kKinds[kind].grouped ? kGroup : 1;
+  g_ring_way = grouped_way(g_feed.group);
+  if (!kKinds[kind].calm) return;
+  dsi_brg_dma_frame_interval_reg_t interval;
+  dsi_brg_dma_block_interval_reg_t block;
+  interval.val = g_ring_way.interval;
+  block.val = g_ring_way.block;
+  interval.dma_frame_interval_en = 0;
+  block.dma_block_interval_en = 0;
+  g_ring_way.interval = interval.val;
+  g_ring_way.block = block.val;
 }
 
 // The driver sends pictures again.
@@ -427,18 +546,20 @@ void give_back(bool announce = true) {
   g_ending = false;
   g_active = false;
   g_ready = false;
+  p4_work_slide::end();
   auto* list = field<dw_gdma_link_list_handle_t>(static_cast<void*>(g_config.panel), kPanelLists + 4 * shown);
   dw_gdma_block_markers_t marks = {};
   marks.is_valid = 1;
   marks.is_last = 1;
   dw_gdma_channel_abort(g_channel);
+  set_bridge(g_driver_way);
   dw_gdma_lli_set_block_markers(dw_gdma_link_list_get_item(list, 0), marks);
   dw_gdma_channel_use_link_list(g_channel, list);
   dw_gdma_channel_enable_ctrl(g_channel, true);
   if (!announce) return;
   Serial.printf("[Slide/%s] The panel stopped after %lu pictures, slide off until the restart\n",
                 g_config.device_name, static_cast<unsigned long>(g_pictures));
-  if (!panel_runs()) start_over(g_is_card ? What::Card : g_copy[0][0] ? What::Copies : What::Ring);
+  if (!panel_runs()) start_over(g_work ? What::Work : !g_row_by_row ? What::Whole : g_is_card ? What::Card : g_copy[0][0] ? What::Copies : What::Ring);
 }
 
 // After end() the ring's last picture is still going out.
@@ -509,9 +630,10 @@ void take_copies() {
 void set_panel(const Start& start, int kind) {
   g_panel.width = static_cast<int32_t>(g_row_bytes / p4_dsi_slide::kPixelBytes);
   g_panel.rows = static_cast<int32_t>(g_rows);
-  g_panel.head = kind >= 0 ? start.head : 0;
+  g_panel.head = kind >= 0 || g_work ? start.head : 0;
   g_panel.flipped = start.flipped;
-  g_panel.step = kind >= 0 ? kKinds[kind].step : p4_dsi_slide::kStep;
+  // Copied, a page goes by single pixels.
+  g_panel.step = kind >= 0 ? kKinds[kind].step : g_work ? 1 : p4_dsi_slide::kStep;
   g_panel.lies = start.lies;
 }
 
@@ -525,6 +647,9 @@ void set_windows(const card_grow::Card& card) {
   }
 }
 
+// Not a kind: whole rows, or the work pages.
+constexpr int kWholeRows = -1;
+constexpr int kWorkPages = -2;
 bool start(const Start& start, int kind, int32_t strip) {
   const bool row_by_row = kind >= 0;
   if (!wait_for_driver()) return false;
@@ -533,6 +658,7 @@ bool start(const Start& start, int kind, int32_t strip) {
   g_to = reinterpret_cast<const uint8_t*>(start.to);
   g_way = start.way;
   g_after = way_goes_left(start.way) != start.flipped;
+  g_work = kind == kWorkPages;
   set_panel(start, kind);
   // Nothing reads the last slide's copies: its ring has ended.
   g_moving = g_coming = p4_dsi_slide::Moving();
@@ -561,6 +687,10 @@ bool start(const Start& start, int kind, int32_t strip) {
   g_items[0]->block_ts_lo.block_ts = g_frame_bytes / 8 - 1;
   g_used = 1;
   g_ticks = 0;
+  if (g_work) {
+    g_composed = Composed();
+    if (!p4_work_slide::begin(g_from, g_to, compose_work)) return false;
+  }
   if (row_by_row) {
     hook_ring(true);
     g_ring_on = true;
@@ -575,7 +705,7 @@ bool start(const Start& start, int kind, int32_t strip) {
   return true;
 }
 
-constexpr const char* kWhat[] = {"ring alone", "sideways", "up and down", "card", "copies beside it"};
+constexpr const char* kWhat[] = {"ring alone", "sideways", "up and down", "card", "copies beside it", "long pieces", "whole rows", "work pages"};
 constexpr uint8_t kWhatCount = sizeof(kWhat) / sizeof(kWhat[0]);
 
 void note_stop(Trial& trial) {
@@ -598,6 +728,7 @@ void note_stop(Trial& trial) {
 
 // The DMA waits and nobody came.
 bool help_on() {
+  if (!g_row_by_row) return false;
   bool helped = false;
   portENTER_CRITICAL(&g_ring_lock);
   if (DW_GDMA.ch[g_channel_id].int_st0.val & kWaits) {
@@ -623,8 +754,9 @@ bool same_picture() {
   return esp_cache_msync(other, g_frame_bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE) == ESP_OK;
 }
 
-// Lets the DMA show pictures from the ring while the CPU keeps the memory
-// busy. ok: it kept the panel's pace, and the panel never ran dry.
+// Lets the DMA show pictures from the ring (What::Whole: from the short list)
+// while the CPU keeps the memory busy. ok: it kept the panel's pace, and the
+// panel never ran dry.
 Trial try_ring(What what, int kind, uint32_t period_us) {
   Trial trial;
   trial.what = static_cast<uint8_t>(what);
@@ -647,7 +779,9 @@ Trial try_ring(What what, int kind, uint32_t period_us) {
   const bool reported = MIPI_DSI_BRIDGE.int_ena.underrun_int_ena;
   MIPI_DSI_BRIDGE.int_ena.underrun_int_ena = 0;
   MIPI_DSI_BRIDGE.int_clr.underrun_int_clr = 1;
-  g_plain = what == What::Ring;
+  g_plain = what == What::Ring || what == What::Long;
+  const uint32_t plain_bytes = g_plain_bytes;
+  if (what == What::Long) g_plain_bytes *= p4_slide_tests::joined(g_frame_bytes / plain_bytes);
   if (g_plain) {
     // Pieces as long as the driver's bursts: only the ring is new.
     g_feed.frame = p4_dsi_slide::RowFrame();
@@ -657,7 +791,15 @@ Trial try_ring(What what, int kind, uint32_t period_us) {
     g_feed.frame.bands[0].pieces[0].base = reinterpret_cast<uintptr_t>(slide.from);
     g_feed.frame.bands[0].pieces[0].bytes = g_plain_bytes;
   }
-  bool ran = start(slide, kind, 0);
+  const bool work = what == What::Work;
+  if (what == What::Whole || work) g_whole_grouped = kKinds[kind].grouped;
+  if (work && !p4_work_slide::init(static_cast<int32_t>(g_row_bytes / p4_dsi_slide::kPixelBytes), static_cast<int32_t>(g_rows), period_us,
+                                   g_config.device_name)) {
+    heap_caps_free(load);
+    return trial;
+  }
+  g_work_trial = work;
+  bool ran = start(slide, work ? kWorkPages : what == What::Whole ? kWholeRows : kind, 0);
   if (ran) {
     open();
     follow(g_length / 2 + 20, static_cast<uint32_t>(esp_timer_get_time()), true);
@@ -680,8 +822,9 @@ Trial try_ring(What what, int kind, uint32_t period_us) {
     trial.pictures = g_pictures;
     trial.longest_us = g_longest_us;
     trial.waits = g_late;
-    trial.halves = g_halves;
+    trial.halves = work ? p4_work_slide::report().made : g_halves;
     trial.ticks = g_ticks;
+    if (work) trial.copy_us = p4_work_slide::report().longest_us;
     trial.signals = DW_GDMA.ch[g_channel_id].int_sig_ena0.val;
     trial.dry = MIPI_DSI_BRIDGE.int_raw.underrun_int_raw;
     ran = g_pictures >= kTestPictures;
@@ -698,12 +841,15 @@ Trial try_ring(What what, int kind, uint32_t period_us) {
     delay(4 * period_us / 1000);
   }
   g_plain = false;
+  g_work_trial = false;
+  g_plain_bytes = plain_bytes;
   MIPI_DSI_BRIDGE.int_clr.underrun_int_clr = 1;
   MIPI_DSI_BRIDGE.int_ena.underrun_int_ena = reported;
   if (copies) p4_frame_copier::cancel();
   heap_caps_free(copy);
   heap_caps_free(load);
   trial.ok = ran && !trial.dry && !trial.rescued && trial.waits <= 2 && trial.longest_us <= period_us + period_us / 20;
+  if (work && trial.halves < 4) trial.ok = false;
   return trial;
 }
 
@@ -723,6 +869,17 @@ uint32_t firmware_mark() {
 const char* name_of(uint8_t what) { return kWhat[what < kWhatCount ? what : 0]; }
 const char* result_of(const Trial& trial) { return trial.ok ? "ok" : trial.stopped ? "stopped" : trial.pictures ? "no" : "ended there"; }
 
+// The ESP32-P4 v3.x (Waveshare 5-inch, 2026-12-25). HOMETILES_SLIDE_WORK_PAGES
+// in firmware_version.h, on for HOMETILES_BETA_BUILD, has the panels with the
+// older chip go its way as well (v0.9.13b5 to b9 did).
+bool few_pieces() {
+#if defined(HOMETILES_SLIDE_WORK_PAGES)
+  return true;
+#else
+  return efuse_hal_chip_revision() >= 300;
+#endif
+}
+
 // The tests in one line.
 void summary(const Tested& tested, char* text, size_t size) {
   int at = snprintf(text, size, "finished %lu, sideways %ld, up and down %ld, copies %lu:", static_cast<unsigned long>(tested.finished),
@@ -738,7 +895,7 @@ void test_once(uint32_t period_us, Tested& tested, bool& kept) {
   constexpr uint32_t kTests = p4_slide_tests::kVersion << 24 | ESP_IDF_VERSION;
   const bool read = open && store.getBytesLength(kTestedKey) == sizeof(tested) &&
                     store.getBytes(kTestedKey, &tested, sizeof(tested)) == sizeof(tested) && tested.count <= p4_slide_tests::kMostTrials;
-  kept = read && p4_slide_tests::still_true(tested, kTests, firmware_mark());
+  kept = read && p4_slide_tests::still_true(tested, kTests, firmware_mark()) && p4_slide_tests::asked_first(tested, few_pieces());
   if (read && !kept) {
     summary(tested, g_before, sizeof(g_before));
     store.putString(kBeforeKey, g_before);
@@ -747,10 +904,11 @@ void test_once(uint32_t period_us, Tested& tested, bool& kept) {
   }
   const auto keep_tested = [&] {
     tested.tests = kTests;
-    if (open) store.putBytes(kTestedKey, &tested, sizeof(tested));
+    return open && store.putBytes(kTestedKey, &tested, sizeof(tested)) == sizeof(tested);
   };
   bool asked = false;
   bool hidden = false;
+  bool stopped = false;
   const auto run_trial = [&](What what, int kind) {
     if (tested.count >= p4_slide_tests::kMostTrials) return false;
     Trial& trial = tested.trials[tested.count++];
@@ -769,10 +927,11 @@ void test_once(uint32_t period_us, Tested& tested, bool& kept) {
     g_by_timer = tested.by_timer != 0;
     trial = try_ring(what, kind, period_us);
     if (!trial.ok) g_still = false;
+    if (trial.stopped) stopped = true;
     return trial.ok != 0;
   };
   const auto restart_panel = [&] {
-    Serial.printf("[Slide/%s] The panel stopped at a test: restart, the tests go on after it\n", g_config.device_name);
+    Serial.printf("[Slide/%s] The panel stopped at a test: restart\n", g_config.device_name);
     delay(100);
     esp_restart();
   };
@@ -786,9 +945,11 @@ void test_once(uint32_t period_us, Tested& tested, bool& kept) {
       decltype(keep_tested)& keep;
       decltype(restart_panel)& restart;
       bool by_timer() { return make_timer(); }
+      bool whole() { return g_whole_bursts; }
+      bool few_pieces() { return ::p4_dsi_page_slide::few_pieces(); }
       bool panel_runs() { return ::p4_dsi_page_slide::panel_runs(); }
     } hooks{run_trial, keep_tested, restart_panel};
-    p4_slide_tests::test_rows(tested, kept, firmware_mark(), period_us, kKindCount, upright_kinds, hooks);
+    p4_slide_tests::test_rows(tested, kept, firmware_mark(), period_us, kKindOrder, kKindCount, upright_kinds, hooks);
     kept = false;
   }
   g_by_timer = tested.by_timer != 0;
@@ -813,10 +974,13 @@ void test_once(uint32_t period_us, Tested& tested, bool& kept) {
     if (!panel_runs()) restart_panel();
   }
   g_still = false;
-  if (hidden) display_slide::trials(false);
   if (tested.finished) tested.finished = p4_slide_tests::kAllTested;
-  keep_tested();
+  const bool noted = keep_tested();
   if (open) store.end();
+  // Stopped in the middle of a picture, the panel may show the next ones
+  // beside their place until a start; that one finds the answers.
+  if (stopped && noted) restart_panel();
+  if (hidden) display_slide::trials(false);
   if (tested.copies) {
     if (p4_frame_copier::init()) p4_frame_copier::set_pace(tested.pace);
     else tested.copies = 0;
@@ -834,7 +998,9 @@ void start_over(What broken) {
   Serial.printf("[Slide/%s] The panel shows nothing any more (%s, stop %u of %u): restart%s\n", g_config.device_name,
                 name_of(static_cast<uint8_t>(broken)), g_tested.stops, p4_slide_tests::kMostStops,
                 !given_up ? "" : broken == What::Copies ? ", up and down in steps from now on"
-                          : broken == What::Card ? ", cards without their movement from now on" : ", the head moves along from now on");
+                          : broken == What::Card ? ", cards without their movement from now on"
+                          : broken == What::Whole || broken == What::Work ? ", pages change at once from now on"
+                                                                         : ", the head moves along from now on");
   delay(100);
   esp_restart();
 }
@@ -868,9 +1034,21 @@ void log_trials(const Tested& tested) {
 // after a slide in which the head moved along, and after the first one.
 uint32_t g_state_ms = 0;
 bool g_slid = false;
+#if defined(HOMETILES_BETA_BUILD) || defined(HOMETILES_TEST_BUILD)
+constexpr bool kEverySlide = true;
+#else
+constexpr bool kEverySlide = false;
+#endif
 void log_state() {
+  if (g_work_ready) {
+    const p4_work_slide::Report made = p4_work_slide::report();
+    Serial.printf("[Slide/%s] Work pages, way %d: %lu pictures made, %lu us each, longest %lu us, %lu shown twice\n", g_config.device_name, static_cast<int>(g_way),
+                  static_cast<unsigned long>(made.made), static_cast<unsigned long>(made.average_us),
+                  static_cast<unsigned long>(made.longest_us), static_cast<unsigned long>(made.repeated));
+    return;
+  }
   Serial.printf("[Slide/%s] Head %s, up and down %s, cards %s (start %u of %u, stops %u)\n", g_config.device_name,
-                g_sideways_kind >= 0 ? "stays" : "moves along", g_upright_kind < 0 ? "no" : g_copies ? "by one pixel" : "in steps",
+                g_sideways_kind >= 0 ? "stays" : g_whole_rows ? "moves along" : "no way", g_upright_kind < 0 ? "no" : g_copies ? "by one pixel" : "in steps",
                 cards_ready() ? "yes" : "no", g_tested.starts, p4_slide_tests::kMostStarts, g_tested.stops);
   if (g_sideways_kind < 0 || !cards_ready()) {
     char text[200];
@@ -898,9 +1076,9 @@ bool init(const Config& config) {
       !config.row_bytes || config.frame_bytes % config.row_bytes || config.row_bytes % 8) {
     return false;
   }
-  const bool whole_bursts = config.frame_bytes % p4_dsi_slide::kBurstBytes == 0;
-  g_whole_rows = whole_bursts && config.row_bytes % 64 == 0;
-  g_plain_bytes = whole_bursts ? p4_dsi_slide::kBurstBytes : config.row_bytes;
+  g_whole_bursts = config.frame_bytes % p4_dsi_slide::kBurstBytes == 0;
+  g_whole_rows = g_whole_bursts && config.row_bytes % 64 == 0;
+  g_plain_bytes = g_whole_bursts ? p4_dsi_slide::kBurstBytes : config.row_bytes;
   void* panel = config.panel;
   // A driver with one framebuffer (Tab5) draws the other page into memory of
   // the board's own and copies it when the slide ends there.
@@ -959,6 +1137,9 @@ bool init(const Config& config) {
   g_row_bytes = config.row_bytes;
   g_frame_bytes = static_cast<uint32_t>(config.frame_bytes);
   g_rows = g_frame_bytes / g_row_bytes;
+  g_driver_way.block = MIPI_DSI_BRIDGE.dma_block_interval.val;
+  g_driver_way.interval = MIPI_DSI_BRIDGE.dma_frame_interval.val;
+  g_driver_way.flow = MIPI_DSI_BRIDGE.dma_flow_ctrl.val;
   g_ready = true;
 
   // The panel's own pace, from the driver's pictures.
@@ -969,9 +1150,13 @@ bool init(const Config& config) {
   if (period_us && make_ring(*driver_item)) {
     test_once(period_us, tested, kept);
     log_trials(tested);
-    // The bridge as the driver left it, until a slide needs its kind.
-    MIPI_DSI_BRIDGE.dma_frame_interval.dma_frame_interval_en = 1;
     g_ring_kind = -1;
+    g_work_ready = p4_slide_tests::work_pages(tested) &&
+                   p4_work_slide::init(static_cast<int32_t>(g_row_bytes / p4_dsi_slide::kPixelBytes), static_cast<int32_t>(g_rows), period_us,
+                                       config.device_name);
+    // Where a page cannot go row by row its whole rows were tried, too.
+    if (const int whole = p4_slide_tests::whole_rows(tested); whole >= 0) g_whole_rows = g_whole_bursts && whole;
+    g_whole_grouped = g_work_ready || p4_slide_tests::whole_rows_grouped(tested);
     g_sideways_kind = tested.sideways;
     g_upright_kind = tested.upright;
     g_no_cards = tested.no_cards != 0;
@@ -981,6 +1166,11 @@ bool init(const Config& config) {
     heap_caps_free(g_ring);
     g_ring = nullptr;
     g_ring_uncached = nullptr;
+  }
+  if (g_work_ready) {
+    Serial.printf("[Slide/%s] Ready (%s, by work pages): picture every %lu us, head stays, up and down yes, by one pixel, cards %s\n",
+                  config.device_name, kept ? "known" : "tested", static_cast<unsigned long>(period_us), cards_ready() ? "yes" : "no");
+    return true;
   }
   Serial.printf("[Slide/%s] Ready (%s, by %s): picture every %lu us, head %s%s, up and down %s%s%s, cards %s\n", config.device_name,
                 kept ? "known" : "tested", g_by_timer ? "a timer" : "messages", static_cast<unsigned long>(period_us),
@@ -1000,16 +1190,24 @@ int lying_kind(PageWay way) {
 }
 bool ready(PageWay way, bool lies) {
   if (!g_ready) return false;
+  if (g_work_ready) return p4_work_slide::usable();
   if (lies) return lying_kind(way) >= 0;
   return way_is_upright(way) ? g_upright_kind >= 0 : g_whole_rows || g_sideways_kind >= 0;
 }
 bool cards_ready() {
+  if (g_work_ready) return g_ready && !g_no_cards && p4_work_slide::usable();
   return g_ready && !g_no_cards && g_copies && g_upright_kind >= 0 && kKinds[g_upright_kind].step == p4_dsi_slide::kStep;
 }
 bool active() { return g_active; }
 
 bool begin(const Start& wanted) {
   if (!ready(wanted.way, wanted.lies) || g_active || !wanted.from || !wanted.to) return false;
+  if (g_work_ready) {
+    const int32_t most = static_cast<int32_t>(wanted.lies ? g_rows : g_row_bytes / p4_dsi_slide::kPixelBytes);
+    if (wanted.head < 0 || wanted.head >= most || !start(wanted, kWorkPages, wanted.strip)) return false;
+    g_slid = true;
+    return true;
+  }
   // A head that is no whole number of the kind's steps moves along with its page.
   const bool upright = way_is_upright(wanted.way);
   int kind = upright ? g_upright_kind : wanted.head > 0 || !g_whole_rows ? g_sideways_kind : -1;
@@ -1032,10 +1230,10 @@ bool begin(const Start& wanted) {
   return true;
 }
 
-bool still() { return g_active && g_both && g_opened; }
+bool still() { return g_active && g_opened && (g_both || (g_work && !g_is_card && !display_slide::only_pulled())); }
 
 bool begin_card(const Start& wanted) {
-  return cards_ready() && !g_active && wanted.from && wanted.to && wanted.is_card && start(wanted, g_upright_kind, 0);
+  return cards_ready() && !g_active && wanted.from && wanted.to && wanted.is_card && start(wanted, g_work_ready ? kWorkPages : g_upright_kind, 0);
 }
 
 void service() {
@@ -1043,8 +1241,9 @@ void service() {
     take_copies();
   } else if (!g_ending && !g_ring_on) {
     drop_copies();
-    const bool fallback = g_sideways_kind < 0 || !cards_ready();
-    if (g_slid && (!g_state_ms || (fallback && millis() - g_state_ms > 60000U))) {
+    p4_work_slide::drop();
+    const bool fallback = g_work_ready || g_sideways_kind < 0 || !cards_ready();
+    if (g_slid && (!g_state_ms || (g_work_ready && kEverySlide) || (fallback && millis() - g_state_ms > 60000U))) {
       g_state_ms = millis() | 1U;
       log_state();
     }
@@ -1086,18 +1285,21 @@ bool settled() {
     give_back();
     return true;
   }
+  // The copier failed: the page is there at once, now and from now on.
+  if (g_work && !p4_work_slide::usable()) return true;
   portENTER_CRITICAL(&g_lock);
   const bool done = g_is_card ? g_run.done() : g_motion.settled();
   portEXIT_CRITICAL(&g_lock);
-  return done;
+  return done && (!g_work || (p4_work_slide::idle() && !g_work_behind));
 }
 
 void end() {
   if (!g_active) return;
   g_active = false;
-  // The ring has to be filled until its picture is out; then the interrupt
-  // hands over by itself.
-  if (g_row_by_row) {
+  if (g_work) p4_work_slide::end();
+  // The ring has to be filled until its picture is out, and the bridge to be as
+  // it was before the driver's next one; then the interrupt hands over by itself.
+  if (g_row_by_row || g_whole_grouped) {
     g_ending = true;
   } else {
     hook(false);
