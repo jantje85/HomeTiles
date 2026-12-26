@@ -4814,6 +4814,12 @@ static bool tile_graph_local_day(int64_t& now, int64_t& day_start, int64_t& day_
   return graph_today::local_day(now, day_start, day_end);
 }
 
+// After a start the first histories can come before the panel's clock is set.
+// A graph scoped to today then stays without its day for this long, and takes
+// the kept one (tile_graph_show_kept_days) once the clock is there; a panel
+// that never gets a clock shows the 24 h after it.
+constexpr uint32_t kTileGraphClockWaitMs = 60UL * 1000UL;
+
 struct TileGraphHistoryUpdate {
   String entity_id;
   String payload;
@@ -4933,6 +4939,8 @@ static void fill_tile_graphs(const TileGridConfig& grid, SensorTileWidgets* sens
         }
         day_axis = graph_today::window(values.size(), range_start, period_s, day_start, day_end, day);
         if (day_axis) graph_today::drop_before(values, day);
+      } else if (millis() < kTileGraphClockWaitMs) {
+        continue;
       }
     }
 

@@ -96,6 +96,7 @@ SensorTileWidgets* g_screensaver_sensors = nullptr;
 const TileGridConfig* image_screensaver_tile_grid() { return nullptr; }
 // Only a graph scoped to today asks the clock (test-sensor-graph-today.mjs).
 static bool tile_graph_local_day(int64_t&, int64_t&, int64_t&) { return false; }
+constexpr uint32_t kTileGraphClockWaitMs = 60000;
 
 ${fn('extract_json_string_field')}
 ${fn('extract_json_number_field')}

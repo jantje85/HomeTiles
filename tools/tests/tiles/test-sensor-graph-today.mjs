@@ -144,7 +144,8 @@ struct Tile { int type = 0; uint8_t sensor_display_mode = 0; String sensor_entit
 struct TileGridConfig { Tile tiles[TILES_PER_GRID]; };
 struct { TileGridConfig grid; const TileGridConfig& getActiveGrid() const { return grid; } } tileConfig;
 struct SensorTileWidgets { lv_obj_t* chart = nullptr; lv_chart_series_t* series = nullptr; };
-uint32_t millis() { return 1000; }
+uint32_t now_ms = 600000;
+uint32_t millis() { return now_ms; }
 SensorTileWidgets sensors[TILES_PER_GRID];
 SensorTileWidgets* g_tab0_sensors = sensors;
 SensorTileWidgets* g_screensaver_sensors = nullptr;
@@ -163,6 +164,7 @@ static bool tile_graph_local_day(int64_t& now, int64_t& day_start, int64_t& day_
 ${fn('extract_json_string_field')}
 ${fn('extract_json_number_field')}
 #pragma GCC diagnostic ignored "-Wunused-parameter"
+${renderer.match(/constexpr uint32_t kTileGraphClockWaitMs = [^;]*;/)?.[0] ?? ''}
 ${fn('keep_tile_graph_day')}
 ${fn('fill_tile_graphs')}
 ${fn('apply_tile_graph_history')}
@@ -208,6 +210,19 @@ int main() {
   clock_known = false;
   apply_tile_graph_history(nullptr, payload(true).c_str());
   report("noclock", today_chart);
+  // Right after a start the history can come before the clock (v0.9.12,
+  // 2026-12-26: three graphs lay over the whole width for five minutes): a
+  // Today graph stays empty and takes the kept day once the clock is there.
+  lv_obj_t early_today, early_day;
+  sensors[0].chart = &early_today;
+  sensors[1].chart = &early_day;
+  now_ms = 9000;
+  apply_tile_graph_history(nullptr, payload(true).c_str());
+  std::printf("early %zu %zu\n", early_today.points.size(), early_day.points.size());
+  clock_known = true;
+  uint32_t age = 0;
+  apply_tile_graph_history(nullptr, tile_graph_days::day("sensor.solar", now_ms, age));
+  report("ready", early_today);
   return 0;
 }
 `;
@@ -235,6 +250,8 @@ if (output !== null) {
   assert.deepEqual(rows.nostart, rows.today, 'an answer without range_start ends at now');
   // Without the clock the tile shows its 24 h.
   assert.deepEqual(rows.noclock.slice(0, 3), [100, 100, 99], 'no clock: the 24 h');
+  assert.deepEqual(rows.early, [0, 100], 'right after a start: no 24 h drawn as today, the 24 h tile as ever');
+  assert.deepEqual(rows.ready, rows.today, 'the kept day once the clock is there');
 }
 assert.match(renderer, /static bool tile_graph_local_day\(int64_t& now, int64_t& day_start, int64_t& day_end\)/,
   'the panel clock gives the local day');
