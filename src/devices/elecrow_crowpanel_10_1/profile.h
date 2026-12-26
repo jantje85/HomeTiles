@@ -36,15 +36,8 @@ inline constexpr Device::Profile kProfile{
     5,
     1,
     Device::RotationStepMode::FlipOnly,
-#if defined(DEVICE_ELECROW_CROWPANEL_P4_10_1)
-    // The panel's native orientation is upright on the wall (Elecrow's BSP
-    // uses no rotation); flipping turns picture and touch by 180 degrees.
-    0,
-    2,
-#else
     2,
     0,
-#endif
     Device::Capabilities{false, false, false, false, true, false, kBuiltinCamera},
     kHardwareIoProfile,
 };

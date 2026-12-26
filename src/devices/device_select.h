@@ -41,8 +41,8 @@
 // CrowPanel driver (src/devices/elecrow_crowpanel_10_1) with its own firmware
 // identity, so no release image ever replaces the fork's tiles, and with what
 // this panel needed on the wall: VO4 on before the panel starts, one GT911
-// reset with INT low, the picture unturned, microSD at 20 MHz with a read
-// retry. Each spot there names this define.
+// reset with INT low, microSD at 20 MHz with a read retry. Each spot there
+// names this define.
 #if defined(DEVICE_ELECROW_CROWPANEL_P4_10_1) && !defined(DEVICE_ELECROW_CROWPANEL_10_1)
 #define DEVICE_ELECROW_CROWPANEL_10_1
 #endif

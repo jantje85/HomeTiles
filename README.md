@@ -57,7 +57,7 @@ Compared with HomeTiles v0.9.13. How each one works and is set up is in **[FORK.
 | **Weather popup** | Today shows measured temperatures up to now, then the forecast as a dotted line |
 | **Web Admin preview** | Draws graphs, bars and the Energy Summary, and keeps line breaks in values |
 | **Reliability** | Line breaks in values survive a restart; a failed microSD read no longer freezes the panel during a download |
-| **CrowPanel** | Own firmware identity, display and touch start-up, picture orientation, faster microSD with a retry |
+| **CrowPanel** | Own firmware identity, display and touch start-up, faster microSD with a retry |
 
 ## Install
 

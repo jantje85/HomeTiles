@@ -60,7 +60,6 @@ The build profile `crowpanel_p4_10_1` uses the original project's CrowPanel driv
 - **Own firmware identity** (`elecrow_crowpanel_p4_10_1`), so an update from the original project's releases can't replace this version by accident.
 - **Display start-up:** the supply behind the display's reset line is switched on before the display starts. Without it the screen stayed black on our board.
 - **Touch start-up:** one defined reset of the touch controller, so it is found at the first attempt.
-- **Picture orientation:** the default is turned by 180 degrees compared with the original.
 - **microSD:** 20 MHz instead of 10 MHz. A read that fails because the card is slow is tried once more.
 
 The differences are marked with `DEVICE_ELECROW_CROWPANEL_P4_10_1` in the code.
